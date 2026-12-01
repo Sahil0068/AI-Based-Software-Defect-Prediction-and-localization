@@ -69,7 +69,7 @@ $("#newScan").onclick = event => {
   if (location.hash !== "#folder") history.pushState(null, "", "#folder");
   routePage();
   setReportVisible(false);
-  $("#project").focus();
+  $("#workflowTitle").focus();
 };
 function cancelScan(announce=true) {
   if (!controller) return;
@@ -153,8 +153,13 @@ function updateScanDetails() {
   $("#capacityText").textContent = (size >= 1000000 ? (size/1000000).toFixed(2)+" MB" : bytes(size)) + " / 2 MB";
   const over = count > sourceFileLimit || size > sourceByteLimit;
   $(".capacity").classList.toggle("over-limit",over);
-  $("#inputLimit").textContent = over ? (count > sourceFileLimit ? "Remove files to stay within the 500-file limit." : "Reduce the source size to 2 MB or less.") :
-    paste ? (source ? fmt(source.split(/\r\n?|\n/).length - Number(/(?:\r\n?|\n)$/.test(source)))+" source lines" : "One pasted file per scan") : "Up to 500 supported files";
+  let limitText = "Up to 500 supported files";
+  if (paste) {
+    const lines = source ? source.split(/\r\n?|\n/).length - Number(/(?:\r\n?|\n)$/.test(source)) : 0;
+    limitText = lines ? fmt(lines)+(lines===1?" source line":" source lines") : "One pasted file per scan";
+  }
+  if (over) limitText = count > sourceFileLimit ? "Remove files to stay within the 500-file limit." : "Reduce the source size to 2 MB or less.";
+  $("#inputLimit").textContent = limitText;
   $("#pasteExample").hidden = Boolean(source);
   updateRunButton();
 }

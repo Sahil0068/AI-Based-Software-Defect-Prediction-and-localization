@@ -189,7 +189,7 @@ async function main() {
     await page.locator("#home").waitFor({state:"visible"});
     await page.locator("#newScan").click();
     await page.locator("#scanSetup").waitFor({state:"visible"});
-    assert.equal(await page.evaluate(()=>document.activeElement.id),"project");
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"workflowTitle");
     await page.locator("#returnReport").click();
     await page.locator("#dash").waitFor({state:"visible"});
     console.log("Verified a 500-file scan, bounded report rows, cross-page search and report restoration.");
