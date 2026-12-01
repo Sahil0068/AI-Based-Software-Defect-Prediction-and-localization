@@ -72,6 +72,8 @@ async function main() {
     await page.getByText(/Experimental rankings/).waitFor();
     await tab("Findings");await page.locator("#list [data-issue]").first().click();
     await page.locator(".compare .added").waitFor();
+    await page.getByText("How to test this change",{exact:true}).click();
+    await page.getByText(/Call the function twice/).waitFor();
     await page.getByRole("button",{name:"Copy suggested edit"}).click();
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/users=None/);
     await page.getByRole("button",{name:"Copy source",exact:true}).click();
@@ -190,6 +192,25 @@ async function main() {
     await page.setViewportSize({width:320,height:640});
     await page.goto(origin+"/#home"); await fits("narrow/zoom reflow",320);
     await capture("05-mobile");
+    const degraded=await browser.newContext({serviceWorkers:"block"});
+    try {
+      await degraded.route("**/results.js",r=>r.fulfill({contentType:"text/javascript",body:"/* Optional charts unavailable */"}));
+      const fallback=await degraded.newPage();
+      await fallback.goto(origin+"/#paste");
+      await fallback.locator("#code").fill("value = 5 / 0");
+      await fallback.locator("#consent").check();
+      await fallback.locator("#go").click();
+      await fallback.locator("#overviewNotice").waitFor({state:"visible"});
+      await fallback.locator("#tabs").getByRole("button",{name:"Findings",exact:true}).click();
+      await fallback.locator("#list [data-issue]").first().click();
+      await fallback.locator("#source .expression").waitFor();
+      const exportEvent=fallback.waitForEvent("download");
+      await fallback.locator("#downloadReport").click();
+      const exported=await fs.readFile(await (await exportEvent).path(),"utf8");
+      assert.ok(exported.includes("Division by a literal zero"));
+      assert.ok(exported.includes("Exercise the calculation with zero"));
+      console.log("Verified findings, localization and CSV with the optional chart module unavailable.");
+    } finally { await degraded.close(); }
     assert.deepEqual(errors.filter(e=>!e.includes("ERR_ABORTED")),[]);
     console.log("Passed six routes, nine results views, eight viewport sizes plus 320px reflow, consent, paste, uploads, source navigation and CSV.");
   } finally {await browser.close();await fs.rm(temporary,{recursive:true,force:true});}

@@ -23,12 +23,14 @@ def local_review(function, lines):
             param = value.right.id
             result.append(guard_review(last, lines, param + ' == 0', 'ZeroDivisionError',
                 'Potential division by zero', 'For numeric inputs, a zero denominator raises ZeroDivisionError.',
-                'Choose how callers should handle a zero denominator.', 'Denominator must be nonzero'))
+                'Choose how callers should handle a zero denominator.', 'Denominator must be nonzero',
+                'Try a zero and a nonzero denominator. Assert the expected exception and a known quotient.'))
         if isinstance(value, ast.Subscript) and name_of(value.value) in args and isinstance(value.slice, ast.Constant) and type(value.slice.value) is int and value.slice.value == 0:
             param = value.value.id
             result.append(guard_review(last, lines, 'not ' + param, 'IndexError',
                 'First item may be missing', 'Accessing index zero in an empty list or tuple raises IndexError.',
-                'Decide how an empty sequence should be handled.', 'Expected a nonempty sequence'))
+                'Decide how an empty sequence should be handled.', 'Expected a nonempty sequence',
+                'Try an empty sequence and a one-item sequence. Assert the expected exception and returned first item.'))
     # Match the whole accumulation algorithm before suggesting a replacement.
     if len(body) != 3:
         return result
@@ -50,16 +52,17 @@ def local_review(function, lines):
             next_step='For an ordinary numeric sequence, consider the built-in sum function.',
             replacement=indent + f'return sum({sequence})',
             benefit='The replacement expresses the calculation in one line.',
+            verification='Compare the result for an empty sequence and representative values, including the numeric types supported by this function.',
             tradeoff='Check custom numeric types, floating-point rounding and shadowed built-ins before applying.'))
     return result
 
 
-def guard_review(node, lines, condition, exception, title, consequence, guidance, message):
+def guard_review(node, lines, condition, exception, title, consequence, guidance, message, verification):
     source = lines[node.lineno-1]
     indent = source[:len(source)-len(source.lstrip())]
     return dict(line=node.lineno, title=title, category='Correctness', severity='high',
                 kind='potential_defect', message=consequence, consequence=consequence,
-                next_step=guidance, benefit='An explicit guard gives the caller a more specific error message.',
+                next_step=guidance, verification=verification, benefit='An explicit guard gives the caller a more specific error message.',
                 tradeoff='This example changes the exception message. Confirm the input contract and test it.',
                 replacement=f'{indent}if {condition}:\n{indent}    raise {exception}("{message}")\n{source}')
 

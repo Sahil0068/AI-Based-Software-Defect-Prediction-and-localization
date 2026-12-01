@@ -56,13 +56,13 @@
 <header class="report-header"><div><div class="eyebrow"><svg class="ui-icon" aria-hidden="true"><use href="#i-grid"/></svg> Analysis report</div><h1 id="reportTitle" tabindex="-1"></h1><p id="reportMeta"></p></div><div class="actions"><button id="editScan"><svg class="ui-icon" aria-hidden="true"><use href="#i-folder"/></svg> Edit selection</button><button id="downloadReport" class="primary"><svg class="ui-icon" aria-hidden="true"><use href="#i-download"/></svg> Download CSV</button></div></header>
 <nav class="tabs" id="tabs" aria-label="Analysis result sections"></nav>
 <section id="resultOverview"><div class="stats" id="stats"></div><div id="scanSummary" class="card"></div>
-<section class="result-charts" aria-label="Finding distributions">
+<p class="card" id="overviewNotice" role="status" hidden></p><div id="overviewVisuals"><section class="result-charts" aria-label="Finding distributions">
 <article class="result-block"><h2>Severity distribution</h2><div class="severity-layout"><div id="severityRing"><span><b id="ringTotal">0</b>Total issues</span></div><div class="chart-keys" id="severityKeys"></div></div></article>
 <article class="result-block"><h2>Issues by category</h2><div class="category-bars" id="categoryBars"></div></article></section>
 <section class="result-block"><div class="result-files-header"><h2>File analysis</h2><div class="result-files-controls">
 <input type="search" class="review-control" id="resultFileSearch" aria-label="Search file paths" placeholder="Search file paths">
 <select class="review-control" id="resultFileKind" aria-label="File findings"><option value="all">All files</option><option value="potential_defect">Potential defects</option><option value="improvement_suggestion">Suggestions</option><option value="clear">No findings</option></select>
 <button class="report-btn" id="overviewSelection" hidden>Clear filters</button></div></div><div class="result-file-rows" id="resultFileRows"></div>
-<nav class="pager file-pager" id="resultFileNav" aria-label="File list pages" hidden><span id="filePageStatus" aria-live="polite"></span><button type="button" id="previousFiles">Previous files</button><button type="button" id="nextFiles">Next files</button></nav></section>
+<nav class="pager file-pager" id="resultFileNav" aria-label="File list pages" hidden><span id="filePageStatus" aria-live="polite"></span><button type="button" id="previousFiles">Previous files</button><button type="button" id="nextFiles">Next files</button></nav></section></div>
 </section><section id="resultPanel" class="card" aria-label="Selected result section"></section>
 </section></section></main><footer class="wrap"><strong>CodeGuard</strong><span>Artificial Intelligence &amp; Data Science <i> / </i> LNCT Bhopal</span></footer></body></html>

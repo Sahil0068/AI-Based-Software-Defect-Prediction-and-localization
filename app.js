@@ -19,6 +19,7 @@ let viewer = null, expanded = false, installEvent, lastScanRoute;
 let controller = null;
 let explorerQuery = "";
 const uiIcon = name => '<svg class="ui-icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>';
+function sourceIcon(ext){if(ext==='py')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#3776ab" d="M22 4C12 4 12 8 12 14v5h14v3H8c-5 0-7 4-7 9s2 9 7 9h6v-7c0-5 3-8 8-8h13c3 0 5-2 5-5v-6c0-6-4-10-10-10zm-4 6a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6"/><path fill="#ffd343" d="M26 44c10 0 10-4 10-10v-5H22v-3h18c5 0 7-4 7-9s-2-9-7-9h-6v7c0 5-3 8-8 8H13c-3 0-5 2-5 5v6c0 6 4 10 10 10zm4-6a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6"/></svg>`;if(ext==='java')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#f89820" stroke-width="2.5" stroke-linecap="round" d="M25 5c6 5-7 7 1 12M32 7c5 4-5 6 1 9"/><path fill="#5382a1" d="M12 21h25l-2.5 17a4 4 0 0 1-4 3H18a4 4 0 0 1-4-3z"/><path fill="#f89820" d="M37 24h3a4 4 0 0 1 0 8h-5v-3h4a2 2 0 0 0 0-4h-2zM10 43h29v2H10z"/><path fill="#dceaf2" d="M16 24h17l-1.5 11h-14z" opacity=".8"/></svg>`;return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#8da6bd" d="M12 4h16l10 10v28H12z"/><path fill="#dce8f5" d="M28 4v11h10z"/><path fill="#193047" d="M18 23h14v2H18zm0 6h14v2H18zm0 6h10v2H18z"/></svg>`}
 const sourceIndex = new Map();
 const examples = {
   py: {
@@ -285,8 +286,18 @@ function showReport() {
     (s.skipped?'<details><summary>Skipped files and reasons</summary><ul class="details-list">'+d.skipped.map(x=>'<li>'+escapeHTML(x.name)+' · '+escapeHTML(x.reason)+'</li>').join("")+'</ul></details>':'')+'</section>';
   $("#scanSummary").innerHTML='<section><h2>Review priorities</h2>'+
     (priorities?'<ul class="priority-list">'+priorities+'</ul>':'<p>No selected rules matched. Run your project tests to check runtime behaviour.</p>')+'</section>'+coverage;
-  CodeGuardResults.renderResultsHome(d);
   openGroup("Overview");
+  const visuals = $("#overviewVisuals"), notice = $("#overviewNotice");
+  try {
+    window.CodeGuardResults.renderResultsHome(d);
+    visuals.hidden = false;
+    notice.hidden = true;
+  } catch (error) {
+    visuals.hidden = true;
+    notice.hidden = false;
+    notice.textContent = "The scan completed. Charts and the overview file list are unavailable. Open Hotspots to browse files or Findings to review issues.";
+    console.warn("CodeGuard could not display the optional report overview:", error.name);
+  }
 }
 function openGroup(name) {
   group=name; page=0; query=""; filter=""; minimum=0; sort="priority";
@@ -406,7 +417,7 @@ function comparison(a,language) {
 function showExplanation(a,language) {
   const numbers=sourceIndex.get(a.file)?.get(a.line)||[];
   const same=numbers.length>1?'<div class="tools">'+numbers.map(i=>'<button data-issue="'+i+'" aria-pressed="'+(report.findings[i]===a)+'">'+escapeHTML(report.findings[i].title)+'</button>').join("")+'</div>':"";
-  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.scope||a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+(a.column?', column '+a.column:'')+'</p><p>'+escapeHTML(a.message)+'</p>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
+  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.scope||a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+(a.column?', column '+a.column:'')+'</p><p>'+escapeHTML(a.message)+'</p>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p>'+(a.verification?'<details><summary>How to test this change</summary><p>'+escapeHTML(a.verification)+'</p></details>':'')+'</section>';
 }
 function sourceMarkup(text, language, location) {
   if (!location?.column || !location.end_column) return highlight(text,language);
@@ -422,7 +433,7 @@ function drawViewer() {
   if (!report.files.length) { $("#resultPanel").innerHTML="<h2>Source details</h2><p>No files were analysed. See the skipped files in the summary.</p>"; return; }
   if (!viewer) viewer={file:report.files[0],line:1,issue:null,fn:null,offset:0};
   const {file,issue,fn,offset}=viewer;
-  const indices=sourceIndex.get(file.name)||new Map(), practices=new Map((file.practices||[]).map(p=>[p.line,p.title]));
+  const indices=sourceIndex.get(file.name)||new Map(), practices=new Map((file.practices||[]).map(p=>[p.line,p.message||p.title]));
   const current = issue===null ? null : report.findings[issue];
   const first=offset*sourceSize+1;
   const lines=file.source_lines.slice(first-1,first-1+sourceSize).map((s,i)=>{
@@ -431,7 +442,8 @@ function drawViewer() {
     const a=hits.length?report.findings[hits[0]]:inRange?current:null;
     const target=hits.length?hits[0]:issue;
     const note=a?a.title:practices.get(line);
-    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+sourceMarkup(s,file.language,current?.line===line?current:null)+'</span></div>';
+    const practiceLabel=note&&!a?' role="group" aria-label="Line '+line+'. '+escapeHTML(note)+'"':'';
+    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+practiceLabel+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+sourceMarkup(s,file.language,current?.line===line?current:null)+'</span></div>';
   }).join("");
   const factors=fn?'<div class="issue-detail"><h3>'+escapeHTML(fn.name)+'() · lines '+fn.line+'–'+fn.end_line+'</h3>'+Object.entries(fn.factors).map(([k,n])=>progressRow(k,n,30)).join("")+'<p>Heuristic review index '+fn.risk+'/100.</p>'+(file.language==="Python"?'<p>Experimental rankings · BugsInPy '+(fn.bugs_inpy_ml_score==null?'unavailable':fn.bugs_inpy_ml_score+'/100')+' · QuixBugs '+(fn.experimental_ml==null?'unavailable':fn.experimental_ml+'/100 near line '+fn.ml_line)+'. These scores rank candidates and are uncalibrated.</p>':'')+'</div>':"";
   const fileIssues=[...indices.values()].flat().sort((a,b)=>report.findings[a].line-report.findings[b].line||a-b);
@@ -462,7 +474,6 @@ function drawViewer() {
     explorerQuery=event.target.value;
     $("#sourceTree").innerHTML=fileTree();
   };
-  CodeGuardResults.paintPractices(file);
 }
 const focusDialog = document.createElement("dialog");
 focusDialog.className = "focus-dialog";
@@ -509,7 +520,7 @@ document.addEventListener("click", event=>{
   else if(b.id==="expand"){setExpanded(!expanded);b.focus();}
 });
 function reportCSV(d) {
-  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100","Kind","When it matters","Expected benefit","Priority","Column (1-based)","End column (exclusive)"];
+  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100","Kind","When it matters","Expected benefit","Priority","Column (1-based)","End column (exclusive)","How to test this change"];
   const rows=[header];
   function row(type, fields) {
     const r=Array(header.length).fill("");r[0]=type;r[1]=d.project;
@@ -521,7 +532,7 @@ function reportCSV(d) {
   for(const [k,n] of Object.entries(d.summary.severity))row("Summary",{9:k,14:n});
   for(const f of d.files){row("File",{2:f.name,6:f.risk,7:f.level,8:f.language,9:"Static findings",14:f.alerts.length});for(const p of f.practices||[])row("Observed practice",{2:f.name,4:p.line,9:p.title});}
   for(const f of d.functions)row("Function",{2:f.file,3:f.name,4:f.line,5:f.end_line,6:f.risk,7:f.level,14:f.findings.length,15:f.complexity,16:f.nesting,17:f.bugs_inpy_ml_score,18:f.experimental_ml});
-  for(const a of d.findings)row("Finding",{2:a.file,3:a.scope||a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation,19:a.kind,20:a.condition,21:a.benefit,22:({high:"Verify first",medium:"Review next",improvement:"Optional improvement"})[a.display_severity],23:a.column,24:a.end_column});
+  for(const a of d.findings)row("Finding",{2:a.file,3:a.scope||a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation,19:a.kind,20:a.condition,21:a.benefit,22:({high:"Verify first",medium:"Review next",improvement:"Optional improvement"})[a.display_severity],23:a.column,24:a.end_column,25:a.verification});
   for(const item of d.skipped)row("Skipped",{2:item.name,9:item.reason});
   function quote(value) {
     const str=String(value);

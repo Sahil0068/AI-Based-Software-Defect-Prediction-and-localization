@@ -91,6 +91,21 @@ RULE_CONTEXT = {
 }
 
 
+VERIFICATION = {
+    "syntax": "Parse the corrected file, then run the tests for the code around the reported line.",
+    "zero": "Exercise the calculation with zero and a nonzero denominator. Check the result or exception against the function’s contract.",
+    "mutable": "Call the function twice with the argument omitted. A mutation in the first call should leave the second call independent. Also try an explicitly supplied collection.",
+    "bare": "Trigger a failure that this handler should recover from, then one that should propagate. Assert both outcomes.",
+    "dynamic": "Try a valid input in the supported data format and a malformed input. Check that the parser rejects the malformed input and that valid data retains its meaning.",
+    "none": "Try None, an ordinary value and an object with custom equality. Check which inputs should enter this branch.",
+    "loop": "Exercise the normal stopping or cancellation path with a bounded test. Check that the loop exits and releases its resources.",
+    "java_string": "Compare distinct String objects containing equal text. Also test different text and a null value if the method accepts one.",
+    "java_broad": "Trigger one expected exception and one unexpected exception. Check the intended recovery and propagation paths.",
+    "java_empty": "Trigger the caught exception. Assert what the caller observes and whether processing should continue.",
+    "java_print": "Capture the command’s output and diagnostics. Check their streams and whether disabled logging suppresses diagnostics.",
+}
+
+
 def finding(rule, line, **extra):
     title, severity, category, message, step, limitation = RULES[rule]
     cause, condition, consequence, benefit = RULE_CONTEXT[rule]
@@ -98,7 +113,7 @@ def finding(rule, line, **extra):
     return dict(rule=rule, title=title, severity="low" if severity == "improvement" else severity,
                 display_severity=severity, category=category, kind=kind, cause=cause, condition=condition,
                 consequence=consequence, benefit=benefit, tradeoff=limitation, confidence=None, source="static_analysis",
-                line=line, message=message, next_step=step, limitation=limitation,
+                line=line, message=message, next_step=step, limitation=limitation, verification=VERIFICATION[rule],
                 origin="Static check", example="", **extra)
 
 

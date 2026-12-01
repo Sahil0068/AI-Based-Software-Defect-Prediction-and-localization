@@ -1,4 +1,3 @@
-function sourceIcon(ext){if(ext==='py')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#3776ab" d="M22 4C12 4 12 8 12 14v5h14v3H8c-5 0-7 4-7 9s2 9 7 9h6v-7c0-5 3-8 8-8h13c3 0 5-2 5-5v-6c0-6-4-10-10-10zm-4 6a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6"/><path fill="#ffd343" d="M26 44c10 0 10-4 10-10v-5H22v-3h18c5 0 7-4 7-9s-2-9-7-9h-6v7c0 5-3 8-8 8H13c-3 0-5 2-5 5v6c0 6 4 10 10 10zm4-6a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6"/></svg>`;if(ext==='java')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#f89820" stroke-width="2.5" stroke-linecap="round" d="M25 5c6 5-7 7 1 12M32 7c5 4-5 6 1 9"/><path fill="#5382a1" d="M12 21h25l-2.5 17a4 4 0 0 1-4 3H18a4 4 0 0 1-4-3z"/><path fill="#f89820" d="M37 24h3a4 4 0 0 1 0 8h-5v-3h4a2 2 0 0 0 0-4h-2zM10 43h29v2H10z"/><path fill="#dceaf2" d="M16 24h17l-1.5 11h-14z" opacity=".8"/></svg>`;return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#8da6bd" d="M12 4h16l10 10v28H12z"/><path fill="#dce8f5" d="M28 4v11h10z"/><path fill="#193047" d="M18 23h14v2H18zm0 6h14v2H18zm0 6h10v2H18z"/></svg>`}
 /* Result overview and navigation share the current scan and its source viewer. */
 const severityColors = {high:'#ffa1a8', medium:'#ffb273', low:'#f4d779'};
 let overviewFilter = null;
@@ -95,15 +94,4 @@ function renderResultsHome(scan) {
     resetOverviewFilters();
 }
 
-function paintPractices(file) {
-    const notes = new Map((file.practices || []).map(item => [item.line,item.message]));
-    for (const row of document.querySelectorAll("#source .line.good")) {
-        const message = notes.get(Number(row.dataset.line));
-        if (message) {
-            row.title = message;
-            row.setAttribute("aria-label", "Line " + row.dataset.line + ". " + message);
-        }
-    }
-}
-
-window.CodeGuardResults = Object.freeze({ renderResultsHome, paintPractices });
+window.CodeGuardResults = Object.freeze({ renderResultsHome });
