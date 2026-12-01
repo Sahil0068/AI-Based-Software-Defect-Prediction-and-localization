@@ -96,9 +96,14 @@ async function main() {
     await page.locator("#overviewSelection").click();
     await tab("Details");
     await page.locator("#expand").click();await page.locator(".expanded").waitFor();
-    for(let i=0;i<8;i++)await page.keyboard.press("Tab");
-    assert.ok(await page.evaluate(()=>!!document.activeElement.closest("dialog[open]")),"focus remains inside expanded viewer");
+    for(const key of ["Tab","Shift+Tab"]) {
+      for(let i=0;i<20;i++) {
+        await page.keyboard.press(key);
+        assert.ok(await page.evaluate(()=>!!document.activeElement.closest("dialog[open]")),"focus remains inside expanded viewer");
+      }
+    }
     await page.keyboard.press("Escape");assert.equal(await page.locator(".expanded").count(),0);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"expand");
     await page.locator("#editScan").click();
     await page.locator("#returnReport").click();
     await page.locator("#editScan").click();

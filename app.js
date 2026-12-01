@@ -500,6 +500,17 @@ function setExpanded(value) {
   }
 }
 focusDialog.addEventListener("cancel",event=>{event.preventDefault();setExpanded(false);});
+document.addEventListener("keydown", event => {
+  if (!expanded || event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+  const targets = [...focusDialog.querySelectorAll('button:not(:disabled),input:not(:disabled),summary,[tabindex="0"]')]
+    .filter(el => el.getClientRects().length && (!el.checkVisibility || el.checkVisibility()));
+  if (!targets.length) return;
+  const active = targets.indexOf(document.activeElement);
+  const next = active < 0 ? (event.shiftKey ? targets.length - 1 : 0) :
+    (active + (event.shiftKey ? -1 : 1) + targets.length) % targets.length;
+  event.preventDefault();
+  targets[next].focus();
+});
 async function copyText(which) {
   const value=which==="fix"?report.findings[viewer.issue]?.replacement:sourceTexts.get(viewer.file.name)??viewer.file.source_lines.join("\n");
   if(typeof value!=="string") return;
