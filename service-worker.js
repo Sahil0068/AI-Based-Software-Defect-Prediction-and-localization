@@ -1,5 +1,5 @@
-const CACHE = "codeguard-shell-v4";
-const SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE = "codeguard-shell-v9";
+const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/results.css?v=20261201", "/results.js?v=20261201"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
@@ -19,4 +19,3 @@ self.addEventListener("fetch", event => {
     return response;
   }).catch(() => caches.match(event.request).then(response => response || caches.match("/"))));
 });
-

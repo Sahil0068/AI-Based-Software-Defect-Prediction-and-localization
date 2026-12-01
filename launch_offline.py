@@ -12,13 +12,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 URL = "http://127.0.0.1:8000/"
+RESULTS_ASSET = URL.rstrip("/") + "/results.js?v=20261201"
 
 
-def codeguard_is_running():
+def is_codeguard_page():
     try:
         with urllib.request.urlopen(URL, timeout=1) as response:
             page = response.read().decode("utf-8", errors="replace")
-        return "CodeGuard | Defect Risk Workbench" in page
+        return "Defect Risk Workbench</title>" in page and 'id="workflowPage"' in page
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def codeguard_is_running():
+    """Only report ready when the matching result renderer is served too."""
+    if not is_codeguard_page():
+        return False
+    try:
+        with urllib.request.urlopen(RESULTS_ASSET, timeout=2) as response:
+            renderer = response.read().decode("utf-8", errors="replace")
+        return response.status == 200 and "window.CodeGuardResults" in renderer and "paintPractices" in renderer
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
 
@@ -37,8 +50,12 @@ def main():
         return 0
 
     if port_is_in_use():
-        print("Port 8000 is being used by another program.")
-        print("Close that program, then double-click this launcher again.")
+        if is_codeguard_page():
+            print("An older CodeGuard server is still running and cannot serve the updated results screen.")
+            print("In its server window, press Ctrl+C. Then double-click this launcher again.")
+        else:
+            print("Port 8000 is being used by another program.")
+            print("Close that program, then double-click this launcher again.")
         return 1
 
     server_script = ROOT / "website.py"
@@ -69,4 +86,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

@@ -1,5 +1,6 @@
 """Local CodeGuard server. Put this beside index.html in the project root."""
-import ast, json, os, re, sqlite3, textwrap
+from review_patterns import local_review
+import ast, json, os, re, sqlite3, textwrap, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
@@ -54,6 +55,45 @@ def score(cyclo,nesting,size,params,warnings):
 
 BUGSPY_FEATURES = ["nonblank_lines", "complexity", "nesting", "parameter_count", "finding_count", "branch_count", "loop_count", "call_count", "return_count", "operator_count", "avg_line_length", "comment_ratio"]
 
+def bugsinpy_features(source, complexity, nesting, parameter_count, finding_count):
+    """Build the same documented function metrics used by the BugsInPy pilot."""
+    lines = source.splitlines()
+    try:
+        nodes = list(ast.walk(ast.parse(source or "\n")))
+    except SyntaxError:
+        nodes = []
+    branches = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.Match) if hasattr(ast, "Match") else (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler)
+    loops = (ast.For, ast.AsyncFor, ast.While)
+    return {
+        "nonblank_lines": sum(bool(line.strip()) for line in lines),
+        "complexity": complexity,
+        "nesting": nesting,
+        "parameter_count": parameter_count,
+        "finding_count": finding_count,
+        "branch_count": sum(isinstance(node, branches) for node in nodes),
+        "loop_count": sum(isinstance(node, loops) for node in nodes),
+        "call_count": sum(isinstance(node, ast.Call) for node in nodes),
+        "return_count": sum(isinstance(node, ast.Return) for node in nodes),
+        "operator_count": len(re.findall(r"[=+\-*/%<>!]", source)),
+        "avg_line_length": round(sum(len(line) for line in lines) / max(len(lines), 1), 3),
+        "comment_ratio": round(sum(line.lstrip().startswith("#") for line in lines) / max(len(lines), 1), 4),
+    }
+
+def bugsinpy_ml_score(features, source=""):
+    """Return the pilot model's uncalibrated ranking score when its artifact exists."""
+    global _bugspy_model
+    if not BUGSPY_MODEL_PATH.exists():
+        return None
+    try:
+        import joblib
+        import pandas as pd
+        if _bugspy_model is None:
+            _bugspy_model = joblib.load(BUGSPY_MODEL_PATH)
+        frame = pd.DataFrame([{name: features.get(name, 0) for name in BUGSPY_FEATURES}], columns=BUGSPY_FEATURES)
+        return round(float(_bugspy_model.predict_proba(frame)[0][1]) * 100, 1)
+    except Exception:
+        return None
+
 BUGSPY_LINE_FEATURES = [
     "line_length", "indentation", "operator_count", "has_control_keyword", "has_return",
     "relative_position", "function_risk", "function_complexity", "function_nesting",
@@ -106,6 +146,7 @@ def analyze_python(name,source):
         for n in ast.walk(tree):
             if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
             flow=Flow(n); flow.visit(n); checks=Checks(n); checks.visit(n)
+            checks.items.extend(local_review(n,lines))
             start=n.lineno; end=getattr(n,'end_lineno',start); count=end-start+1
             args=n.args; params=len(args.posonlyargs+args.args+args.kwonlyargs)
             risk,factors=score(flow.cyclo,flow.maxdepth,count,params,len(checks.items))
@@ -122,7 +163,8 @@ def analyze_python(name,source):
     nodes=list(ast.walk(tree)) if tree else []
     classes=sum(isinstance(n,ast.ClassDef) for n in nodes)
     imports=sorted(({a.name for n in nodes if isinstance(n,ast.Import) for a in n.names}|{n.module or '' for n in nodes if isinstance(n,ast.ImportFrom)})-{''})
-    return {'name':name,'language':'Python','risk':risk,'level':'HIGH' if risk>=60 else 'MEDIUM' if risk>=30 else 'LOW','loc':sum(bool(x.strip()) for x in lines),'functions_count':len(funcs),'classes_count':classes,'imports':imports,'functions':sorted(funcs,key=lambda x:x['risk'],reverse=True),'alerts':sorted(alerts,key=lambda x:x['line']),'syntax_error':syntax,'source_lines':lines}
+    practices=[{'line':node.lineno,'message':'The with statement calls the context manager exit method when the block finishes, including on exceptions.'} for node in nodes if isinstance(node,ast.With)]
+    return {'practices':practices,'name':name,'language':'Python','risk':risk,'level':'HIGH' if risk>=60 else 'MEDIUM' if risk>=30 else 'LOW','loc':sum(bool(x.strip()) for x in lines),'functions_count':len(funcs),'classes_count':classes,'imports':imports,'functions':sorted(funcs,key=lambda x:x['risk'],reverse=True),'alerts':sorted(alerts,key=lambda x:x['line']),'syntax_error':syntax,'source_lines':lines}
 
 def java_mask(source):
     """Blank Java comments and literals while preserving offsets and line numbers."""
@@ -181,10 +223,36 @@ def analyze_java(name,source):
     else:risk=score(1,0,sum(bool(line.strip()) for line in lines),0,len(alerts))[0]
     return {'name':name,'language':'Java','risk':risk,'level':'HIGH' if risk>=60 else 'MEDIUM' if risk>=30 else 'LOW','loc':sum(bool(line.strip()) for line in lines),'functions_count':len(funcs),'classes_count':class_count,'imports':imports,'functions':sorted(funcs,key=lambda x:x['risk'],reverse=True),'alerts':sorted(alerts,key=lambda x:x['line']),'syntax_error':None,'source_lines':lines}
 
+def finding_metadata(alert, language):
+    """Classify only the patterns explicitly recognized by the static checks."""
+    message = alert.get('message', '')
+    if 'replacement' in alert:
+        return {'confidence':None,'source':'static_analysis'}
+    lower = message.lower()
+    if 'cannot parse this line' in lower:
+        return {'title':'Python syntax error','category':'Correctness','severity':'high','kind':'potential_defect','cause':'The Python parser could not read the source at or immediately before the reported line.','condition':'This finding applies whenever Python tries to import or run this file.','consequence':'Python will not run this file until the syntax error is fixed.','benefit':'Correcting the syntax lets Python parse the file so it can run and be tested.','tradeoff':'A syntax-only correction can expose additional errors that Python could not reach before.','confidence':None,'source':'static_analysis'}
+    if 'executes text as python code' in lower:
+        return {'title':'Dynamic code execution','category':'Security','severity':'high','kind':'potential_defect','cause':'eval() or exec() treats a string as executable Python source.','condition':'The security risk depends on whether user-controlled or otherwise untrusted text can reach this call.','consequence':'If untrusted text reaches this call, it could execute commands as part of the program.','benefit':'Parsing input as data avoids executing it as code.','tradeoff':'Replacing dynamic execution may require a defined input format and can change how flexible inputs are handled.','confidence':None,'source':'static_analysis'}
+    if 'mutable default' in lower:
+        return {'title':'Mutable default argument','category':'Reliability','severity':'medium','kind':'potential_defect','cause':'Python creates a default list, dictionary or set once when the function is defined, then reuses that object.','condition':'This matters when a call omits the argument and the function or its caller mutates the shared object.','consequence':'Later calls may see data left by earlier calls, causing unexpected results.','benefit':'Creating a fresh object per call prevents state from leaking between calls.','tradeoff':'Callers that intentionally relied on shared default state must pass and manage that state explicitly.','confidence':None,'source':'static_analysis'}
+    if 'compares a value to none' in lower or 'java strings with ==' in lower:
+        return {'title':'Value comparison may be incorrect','category':'Correctness','severity':'medium' if language=='Java' else 'low','kind':'improvement_suggestion','cause':'This comparison operator may check identity or use a style that differs from the language-recommended value check.','condition':'The impact depends on the compared values and the behavior the author intended.','consequence':'The condition may be false or true in cases that do not match the intended value comparison.','benefit':'Using the language-appropriate comparison makes the check match its intended meaning.','tradeoff':'Confirm the desired identity-versus-value behavior before changing the operator.','confidence':None,'source':'static_analysis'}
+    if 'bare except' in lower or 'broad exception' in lower or 'broad exception type' in lower:
+        return {'title':'Exception handler is too broad','category':'Reliability','severity':'medium','kind':'improvement_suggestion','cause':'The handler catches a wide range of exceptions instead of naming the failures the code can recover from.','condition':'This matters when an unrelated programming or system error occurs inside the protected block.','consequence':'Unexpected failures may be caught or hidden, making a real problem harder to find.','benefit':'Handling only expected exceptions keeps unrelated failures visible.','tradeoff':'Choosing exception types requires checking what the called code can raise; a narrower handler may let new failures propagate.','confidence':None,'source':'static_analysis'}
+    if 'ignore an exception' in lower or 'ignores an exception' in lower:
+        return {'title':'Exception is ignored','category':'Reliability','severity':'high','kind':'potential_defect','cause':'The exception handler has no visible statement that handles or records the caught failure.','condition':'This matters when the protected operation actually fails and later code assumes it succeeded.','consequence':'The program may continue without noticing that an operation failed.','benefit':'Handling or recording the failure makes the outcome easier to understand and recover from.','tradeoff':'Logging or re-raising changes observable behavior; choose based on the caller’s recovery path.','confidence':None,'source':'static_analysis'}
+    if 'loop has no visible condition' in lower:
+        return {'title':'Loop has no visible stop condition','category':'Reliability','severity':'medium','kind':'potential_defect','cause':'The source uses while True, so termination is not expressed in the loop condition.','condition':'This is a concern only if every execution path can fail to reach a break or return.','consequence':'If no reachable break or return occurs, the loop may not finish.','benefit':'A clear termination condition helps the loop finish when intended.','tradeoff':'Some event loops intentionally run forever; verify their shutdown and exit paths instead of replacing them blindly.','confidence':None,'source':'static_analysis'}
+    if 'direct console output' in lower:
+        return {'title':'Direct console output','category':'Maintainability','severity':'low','kind':'improvement_suggestion','cause':'The code writes directly to standard output or error.','condition':'This may matter in applications that use a logging system, capture console output, or should not reveal diagnostics to end users.','consequence':'Debug output may clutter the console or bypass application logging controls.','benefit':'Using the project logger makes diagnostic output easier to manage.','tradeoff':'Console output can be intentional for command-line tools; retain it when it is part of the documented interface.','confidence':None,'source':'static_analysis'}
+    return {'title':'Review pattern','category':'General review','severity':'medium','kind':'improvement_suggestion','cause':'The current lightweight rule recognized a source pattern but cannot infer the full project context.','condition':'Confirm whether this pattern is reachable and whether its behavior violates a requirement.','consequence':'The analyzer cannot determine a specific consequence; verify this pattern in context.','benefit':'Checking the case and adding a targeted test helps confirm the intended behavior.','tradeoff':'A change based only on this review signal may be unnecessary or alter intended behavior.','confidence':None,'source':'static_analysis'}
+
+
 def analyze(name,source):
     return analyze_java(name,source) if Path(name).suffix.lower()=='.java' else analyze_python(name,source)
 
 def history(project,files):
+    if not files:return {'risk':None,'delta':None,'history':[],'changed':[]}
     risk=round(sum(f['risk'] for f in files)/len(files),1)
     current=[{'key':f['name']+'::'+x['name'],'risk':x['risk']} for f in files for x in f['functions']]
     DB.parent.mkdir(parents=True,exist_ok=True)
@@ -205,7 +273,12 @@ class App(BaseHTTPRequestHandler):
         if path=='/healthz':
             b=b'ok'; self.send_response(200); self.send_header('Content-Type','text/plain; charset=utf-8')
         elif path=='/':
-            b=(ROOT/'index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8')
+            b=(ROOT/'index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-cache')
+        elif path in ('/results.js','/results.css'):
+            b=(ROOT/path[1:]).read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type','text/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
+            self.send_header('Cache-Control','no-cache')
         elif path in ('/manifest.webmanifest','/service-worker.js','/icon.svg'):
             types={'/manifest.webmanifest':'application/manifest+json; charset=utf-8','/service-worker.js':'application/javascript; charset=utf-8','/icon.svg':'image/svg+xml'}
             b=(ROOT/path.lstrip('/')).read_bytes(); self.send_response(200); self.send_header('Content-Type',types[path])
@@ -215,31 +288,43 @@ class App(BaseHTTPRequestHandler):
     def do_POST(self):
         if urlparse(self.path).path!='/analyze':self.send_error(404); return
         try:
+            scan_started=time.perf_counter()
             length=int(self.headers.get('Content-Length','0'))
             if length>2_000_000:raise ValueError('Selected source is over 2 MB.')
             data=json.loads(self.rfile.read(length)); project=re.sub(r'[^\w .-]','_',str(data.get('project','My project'))).strip()[:80] or 'My project'
-            items=data.get('files') or [{'name':'pasted_code.py','code':data.get('code','')}]
-            if len(items)>60:raise ValueError('Choose no more than 60 Python or Java files.')
+            items=data.get('files')
+            if items is None:items=[{'name':'pasted_code.py','code':data.get('code','')}]
+            if not isinstance(items,list) or len(items)>60:raise ValueError('Choose no more than 60 supported source files.')
+            uploaded_count=max(int(data.get('uploaded_count',len(items))),len(items))
+            skipped=[x for x in data.get('skipped_files',[]) if isinstance(x,dict)]
             files=[]; total=0
             for item in items:
+                if not isinstance(item,dict):
+                    skipped.append({'name':'Unknown file','reason':'Invalid file record.'});continue
                 name=str(item.get('name','source.py')).replace('\\','/'); p=PurePosixPath(name); code=item.get('code','')
-                if p.is_absolute() or '..' in p.parts or p.suffix.lower() not in ('.py','.java') or not isinstance(code,str):continue
+                if p.is_absolute() or '..' in p.parts or p.suffix.lower() not in ('.py','.java') or not isinstance(code,str):
+                    skipped.append({'name':name,'reason':'Unsupported file type or invalid project path.'});continue
                 total+=len(code.encode())
                 if total>2_000_000:raise ValueError('Combined source files exceed 2 MB.')
-                files.append(analyze(str(p),code))
-            if not files:raise ValueError('Select at least one Python (.py) or Java (.java) file.')
+                try:files.append(analyze(str(p),code))
+                except Exception as e:skipped.append({'name':name,'reason':'Analysis could not process this file: '+str(e)[:180]})
             files.sort(key=lambda x:x['risk'],reverse=True)
-            hist=({'risk':round(sum(f['risk'] for f in files)/len(files),1),'delta':None,'history':[],'changed':[]} if IS_CLOUD else history(project,files))
+            hist=({'risk':round(sum(f['risk'] for f in files)/len(files),1) if files else None,'delta':None,'history':[],'changed':[]} if IS_CLOUD else history(project,files))
             funcs=sorted([{'file':f['name'],**fn} for f in files for fn in f['functions']],key=lambda x:x['risk'],reverse=True)
             findings=[]
             for f in files:
                 for a in f['alerts']:
                     fn=next((x for x in f['functions'] if x['line']<=a['line']<=x['end_line']),None)
-                    findings.append({'file':f['name'],**a,'risk':fn['risk'] if fn else f['risk']})
+                    findings.append({'file':f['name'],**a,**finding_metadata(a,f['language']),'function':fn['name'] if fn else None,'risk':fn['risk'] if fn else f['risk']})
             python_files=sum(f['language']=='Python' for f in files); java_files=sum(f['language']=='Java' for f in files)
-            summary={'files':len(files),'functions':len(funcs),'classes':sum(f['classes_count'] for f in files),'nonblank_lines':sum(f['loc'] for f in files),'findings':len(findings),'high_priority_functions':sum(x['risk']>=60 for x in funcs),'imports':sum(len(f['imports']) for f in files),'python_files':python_files,'java_files':java_files,'languages':{'Python':python_files,'Java':java_files}}
+            severity={level:sum(item['severity']==level for item in findings) for level in ('high','medium','low')}
+            skipped_count=max(len(skipped),uploaded_count-len(files))
+            uploaded_count=max(uploaded_count,len(files)+skipped_count)
+            elapsed=round(time.perf_counter()-scan_started,3)
+            summary={'files':len(files),'uploaded_files':uploaded_count,'analyzed_files':len(files),'skipped_files':skipped_count,'functions':len(funcs),'classes':sum(f['classes_count'] for f in files),'nonblank_lines':sum(f['loc'] for f in files),'findings':len(findings),'potential_defects':sum(item['kind']=='potential_defect' for item in findings),'improvement_suggestions':sum(item['kind']=='improvement_suggestion' for item in findings),'files_without_detected_issues':sum(not f['alerts'] for f in files),'severity_distribution':severity,'analysis_duration_seconds':elapsed,'high_priority_functions':sum(x['risk']>=60 for x in funcs),'imports':sum(len(f['imports']) for f in files),'python_files':python_files,'java_files':java_files,'languages':{'Python':python_files,'Java':java_files}}
             privacy='Hosted CodeGuard receives the submitted code for analysis; source files are not saved, and scan history is disabled.' if IS_CLOUD else 'Code is analyzed on this computer.'
-            self.sendj(200,{'project':project,'summary':summary,'files':files,'functions':funcs,'priority':funcs[:10],'findings':sorted(findings,key=lambda x:x['risk'],reverse=True)[:25],'history_data':hist,'cloud_mode':IS_CLOUD,'note':privacy+' Scores are transparent code-structure review priorities, not calibrated defect probabilities. Java analysis uses lightweight source-pattern and structure checks, not a Java compiler or the Python-trained ML model. The BugsInPy pilot is preliminary and uses fix-associated locations as proxies.'})
+            note=privacy+' Static findings are rule-based review signals, not proof of a defect. No prediction probability is available for these findings. Java checks use lightweight source structure and patterns; they do not compile Java. The BugsInPy pilot is preliminary and uses fix-associated locations as proxies.'
+            self.sendj(200,{'project':project,'summary':summary,'upload_summary':{'uploaded_files':uploaded_count,'analyzed_files':len(files),'skipped_files':skipped_count},'skipped_files':skipped,'analysis_duration_seconds':elapsed,'files':files,'functions':funcs,'priority':funcs[:10],'findings':sorted(findings,key=lambda x:(-x['risk'],x['file'],x['line'])),'history_data':hist,'cloud_mode':IS_CLOUD,'note':note})
         except (ValueError,json.JSONDecodeError) as e:self.sendj(400,{'error':str(e)})
     def log_message(self,fmt,*args):print('[CodeGuard] '+fmt%args)
 
@@ -248,6 +333,5 @@ if __name__=='__main__':
     port=int(os.environ.get('PORT','8000'))
     print(f'CodeGuard: http://{host}:{port}  (Ctrl+C stops it)')
     ThreadingHTTPServer((host,port),App).serve_forever()
-
 
 
