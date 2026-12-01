@@ -182,11 +182,25 @@ footer i { font-style: normal; padding: 0 .4em; color: #6e839c; }
 .stat:last-child { border-right: none; }
 .stat b { color: var(--text); font-size: clamp(1.4rem,2.25vw,2.65rem); line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
 .stat span { color: var(--muted); font-size: .79rem; }
-#scanSummary { margin-top: .75rem; }
-#scanSummary > p { margin-top: .25rem; font-size: .88rem; }
-#scanSummary ul { margin: .6rem 0 0; padding-left: 1.15rem; }
-#scanSummary li { padding: .18rem 0; font-size: .84rem; }
-#scanSummary li button { background: transparent; border: 0; padding: .18rem .25rem; color: var(--blue); text-align: left; }
+#scanSummary { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:1.25rem; margin-top:.8rem; }
+#scanSummary h2 { margin:0 0 .65rem; font-size:1.05rem; }
+#scanSummary section + section { border-inline-start:1px solid var(--line); padding-inline-start:1.3rem; }
+#scanSummary p, #scanSummary details { margin:.32rem 0; font-size:.87rem; }
+#scanSummary ul.priority-list { display:grid; gap:.45rem; padding:0; list-style:none; margin:0; }
+.priority-list li { display:grid; grid-template-columns:minmax(120px,.75fr) minmax(0,1.2fr); align-items:baseline; gap:.6rem; }
+.priority-label { display:inline-flex; align-items:baseline; gap:.4rem; color:var(--muted); font-size:.82rem; }
+.priority-label b { color:var(--text); }
+.priority-dot { width:.45rem; height:.45rem; border-radius:50%; flex:none; background:#e8d17b; }
+.priority-dot.high { background:#ffa1a8; }
+.priority-dot.medium { background:#ffb273; }
+.priority-list button { display:block; padding:.16rem .25rem; color:var(--blue); background:transparent; border:0; font-size:.84rem; text-align:left; overflow-wrap:anywhere; }
+.priority-list small { display:block; color:var(--muted); font-size:.74rem; }
+.file-pager span { margin-inline-end:auto; }
+@media (max-width:720px) {
+  #scanSummary { grid-template-columns:minmax(0,1fr); }
+  #scanSummary section + section { padding:1rem 0 0; border-inline-start:0; border-top:1px solid var(--line); }
+}
+@media (max-width:410px) { .priority-list li { grid-template-columns:minmax(0,1fr); gap:0; } }
 .details-list { max-height: 12rem; overflow: auto; }
 #resultPanel h2 { margin: 0 0 .65rem; }
 #resultPanel > h3 { margin: 1rem 0 .45rem; }

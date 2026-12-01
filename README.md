@@ -13,7 +13,7 @@ python3 website.py
 
 Open **http://127.0.0.1:8000/**. The static scanner uses Python 3.10+ and the standard library. Windows users can also double-click `Start_CodeGuard_Offline.bat`. A local scan stores project names and compact review history in `data/risk_history.db`. The server never executes submitted source. Use `sample_project_to_scan` for a first scan.
 
-For the optional research models, use a virtual environment compatible with the pinned packages, install `requirements-cloud.txt`, and restart the server. The Functions detail panel shows whether each Python ranking was available. Benchmark measurements below are historical results.
+For the optional research models, use a virtual environment compatible with the pinned packages, install `requirements-cloud.txt`, and restart the server. The Functions detail panel shows whether each Python ranking was available. The Evaluation page records each benchmark’s dataset, split and unit of prediction.
 
 ```sh
 python3 -m venv .venv
@@ -25,6 +25,10 @@ python website.py
 ## Review a project
 
 Choose individual files, a folder, a dropped directory, or paste Python or Java. The selection supports up to 500 source files and 2 MB of UTF-8 source. Result limits are 100,000 physical lines and 10,000 functions plus findings per request. Inspect skipped paths, follow a finding to its exact source line, compare suggested edits where available, and export the complete CSV. The code viewer and report preserve the original source. Suggestions that require application context give review guidance.
+
+After a scan, the Overview shows coverage, review priorities and file-level results. Select a priority or a file to open the source reviewer. On desktop, the searchable file tree, source and finding explanation sit side by side. Expand the viewer for more space and press Escape to return. When the scanner can locate an expression, the inspector highlights its Unicode character range. Exported source columns are one-based and the end column is exclusive.
+
+File lists display 40 results per page. Search and chart filters apply across the whole report. Choose **Edit selection** to revisit the inputs, or **View last report** to reopen the current results before changing the inputs. Cancelling stops the browser from waiting. Work already submitted can finish on the server.
 
 Python uses the AST, Java uses lightweight structural checks, and experimental Python rankings use the QuixBugs and BugsInPy models. The project review index is a weighted heuristic. Use the Evaluation page for measured benchmark results. Hosted scans require explicit consent before source is sent. The hosted server disables history. See [the offline demo guide](OFFLINE_DEMO_GUIDE.md) and [hosting notes](CLOUD_AND_PHONE_APP.md).
 
@@ -126,6 +130,12 @@ The model was also evaluated using five-fold cross-validation. Each module was p
 | 0.50 | 871 of 2,103 (41%) | 1,022 |
 
 At the 0.30 threshold, precision was 0.33: about one-third of the modules flagged by the model were defective. The results are similar to the earlier single train/test split.
+
+### Five-fold evaluation grouped by metric profile
+
+The 13,204 rows contain 8,820 distinct 21-metric profiles. Among those, 88 profiles have conflicting labels across 1,116 rows. This evaluation used five stratified folds and kept each complete profile in one fold. At a 0.30 threshold the random forest found 1,453 defective rows, missed 650, and flagged 3,982 non-defective rows. Across the held-out folds, precision was 26.73%, recall was 69.09%, F1 was 38.55%, and average precision was 35.81%. JM1 has no project identifier for measuring cross-project generalization. These scores describe module-level JM1 predictions. Uploaded source has a separate evaluation.
+
+Run `python dataset/benchmarks/evaluate_jm1_groups.py` with the research dependencies to reproduce the grouped results.
 
 ## Line-localization experiment
 

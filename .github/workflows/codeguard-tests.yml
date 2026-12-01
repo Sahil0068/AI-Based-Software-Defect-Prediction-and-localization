@@ -27,7 +27,7 @@ jobs:
           python-version: '3.14'
       - run: python -m unittest discover -s tests -v
       - name: Install browser test driver
-        run: npm install --prefix "$RUNNER_TEMP/codeguard-browser" --no-package-lock --no-save playwright@1.56.1
+        run: npm install --prefix "$RUNNER_TEMP/codeguard-browser" --no-package-lock --no-save playwright@1.56.1 axe-core@4.10.3
       - name: Exercise the web interface in Chrome
         env:
           CODEGUARD_CLOUD: '1'

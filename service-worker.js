@@ -1,4 +1,4 @@
-const CACHE = "codeguard-shell-v11";
+const CACHE = "codeguard-shell-v12";
 const SHELL = ["/", "/app.css", "/app.js", "/results.css", "/results.js", "/manifest.webmanifest", "/icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -17,6 +17,7 @@ let route, selectionLimit = pageSize, duplicateCount = 0, revision = 0, busy = f
 let report = null, sourceTexts = new Map(), group, page = 0, query = "", filter = "", sort = "priority", minimum = 0;
 let viewer = null, expanded = false, installEvent, lastScanRoute;
 let controller = null;
+let startInSetup = false;
 let explorerQuery = "";
 const uiIcon = name => '<svg class="ui-icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 const sourceIndex = new Map();
@@ -63,7 +64,7 @@ $("#returnReport").onclick = () => {
 };
 $("#newScan").onclick = () => {
   if (route === "folder") { setReportVisible(false); $("#project").focus(); }
-  else if (report && lastScanRoute==="folder") lastScanRoute=null;
+  else startInSetup = true;
 };
 function cancelScan(announce=true) {
   if (!controller) return;
@@ -88,7 +89,8 @@ function routePage() {
   $("#folderPane").hidden = route !== "folder";
   $("#pastePane").hidden = route !== "paste";
   $("#workflowTitle").textContent = route === "paste" ? "Review a pasted file" : "Scan files or a folder";
-  setReportVisible(Boolean(workflow && report && lastScanRoute===route));
+  setReportVisible(Boolean(workflow && report && lastScanRoute===route && !startInSetup));
+  startInSetup = false;
   if (route !== previous) {
     cancelScan(false);
     revision++;
@@ -275,10 +277,13 @@ function showReport() {
     const items=d.findings.filter(a=>a.display_severity===level);
     if (!items.length) return [];
     const first=items[0];
-    return ['<li><strong>'+label+'</strong> · '+fmt(items.length)+' · <button data-issue="'+d.findings.indexOf(first)+'">'+escapeHTML(first.title)+' · '+escapeHTML(first.file)+':'+first.line+'</button></li>'];
+    return ['<li><span class="priority-label"><i class="priority-dot '+level+'"></i>'+label+' <b>'+fmt(items.length)+'</b></span><button type="button" data-issue="'+d.findings.indexOf(first)+'">'+escapeHTML(first.title)+' <small>'+escapeHTML(first.file)+':'+first.line+'</small></button></li>'];
   }).join("");
   const clean=d.files.filter(f=>!f.alerts.length).length;
-  $("#scanSummary").innerHTML='<strong>Scan summary</strong><p>'+fmt(s.submitted)+' selected · '+fmt(s.files)+' analysed · '+fmt(s.skipped)+' skipped · '+fmt(s.physical_lines)+' total lines · '+fmt(s.duration_ms)+' ms server time</p><p>Python '+fmt(s.python_files)+' · Java '+fmt(s.java_files)+' · '+fmt(clean)+' file(s) with no matching static checks. '+fmt(s.potential_defects)+' potential defects · '+fmt(s.improvement_suggestions)+' improvement suggestions.</p>'+(priorities?'<ul>'+priorities+'</ul>':'<p>No selected rules matched. Use your project tests to check runtime behaviour.</p>')+(s.skipped?'<details><summary>Skipped files and reasons</summary><ul class="details-list">'+d.skipped.map(x=>'<li>'+escapeHTML(x.name)+' · '+escapeHTML(x.reason)+'</li>').join("")+'</ul></details>':'');
+  const coverage='<section><h2>Scan coverage</h2><p>'+fmt(s.submitted)+' selected · '+fmt(s.files)+' analysed · '+fmt(s.skipped)+' skipped</p><p>'+fmt(s.python_files)+' Python · '+fmt(s.java_files)+' Java · '+fmt(s.physical_lines)+' total lines</p><p>'+fmt(clean)+' '+(clean===1?'file has':'files have')+' no matching static checks.</p>'+
+    (s.skipped?'<details><summary>Skipped files and reasons</summary><ul class="details-list">'+d.skipped.map(x=>'<li>'+escapeHTML(x.name)+' · '+escapeHTML(x.reason)+'</li>').join("")+'</ul></details>':'')+'</section>';
+  $("#scanSummary").innerHTML='<section><h2>Review priorities</h2>'+
+    (priorities?'<ul class="priority-list">'+priorities+'</ul>':'<p>No selected rules matched. Run your project tests to check runtime behaviour.</p>')+'</section>'+coverage;
   CodeGuardResults.renderResultsHome(d);
   openGroup("Overview");
 }

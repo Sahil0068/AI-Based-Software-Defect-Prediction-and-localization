@@ -27,6 +27,14 @@ async function main() {
     await fs.mkdir(process.env.CODEGUARD_SCREENSHOTS,{recursive:true});
     await page.screenshot({path:path.join(process.env.CODEGUARD_SCREENSHOTS,name+".png"),animations:"disabled"});
   }
+  async function checkAccessibility(label) {
+    await page.addScriptTag({path:require.resolve("axe-core/axe.min.js")});
+    const violations=await page.evaluate(async()=>{
+      const result=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21aa"]}});
+      return result.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>({target:n.target,reason:n.failureSummary})).slice(0,4)}));
+    });
+    assert.deepEqual(violations,[],label+" accessibility issues: "+JSON.stringify(violations));
+  }
   async function fits(label,width) {
     const actual=await page.evaluate(()=>document.documentElement.scrollWidth);
     assert.ok(actual<=width+1,label+" overflows at "+width+" by "+(actual-width)+" px");
@@ -47,6 +55,7 @@ async function main() {
     }
     await page.setViewportSize({width:1366,height:768});await page.goto(origin+"/#home");
     await capture("01-home");
+    await checkAccessibility("Home");
     await page.locator('[data-sample="java"]').click();
     assert.match(await page.locator("#sampleCode").innerText(),/class Booking/);
     await page.locator('[data-sample="py"]').click();
@@ -58,6 +67,7 @@ async function main() {
     await page.getByRole("alert").filter({hasText:"confirm"}).waitFor();
     await scan();
     await capture("02-scan-overview");
+    await checkAccessibility("Scan overview");
     await tab("Functions");await page.locator("[data-func]").first().click();
     await page.getByText(/Experimental rankings/).waitFor();
     await tab("Findings");await page.locator("#list [data-issue]").first().click();
@@ -67,6 +77,7 @@ async function main() {
     await page.getByRole("button",{name:"Copy source",exact:true}).click();
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await page.locator("#code").inputValue());
     await capture("03-source-review");
+    await checkAccessibility("Source review");
     const boxes=await Promise.all([".file-pane",".viewer",".inspector"].map(s=>page.locator(s).boundingBox()));
     assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x && Math.abs(boxes[0].y-boxes[2].y)<2,"desktop three-pane editor");
     await page.locator("#treeSearch").fill("missing");
@@ -95,6 +106,7 @@ async function main() {
     assert.match(await page.locator(".compare .added").innerText(),/\.equals\(s\)/);
     await page.goto(origin+"/#folder");
     await capture("04-upload");
+    await checkAccessibility("Upload");
     const project=path.join(temporary,"project");
     await fs.mkdir(path.join(project,"nested"),{recursive:true});
     await fs.writeFile(path.join(project,"nested","example.py"),"x = 1 / 0\n".repeat(130));
@@ -134,6 +146,29 @@ async function main() {
     }
     await page.locator("#editScan").click();
     await page.locator("#clear").click();assert.equal(await page.locator(".selection-row").count(),0);
+    await page.setViewportSize({width:1366,height:768});
+    const manyFiles=Array.from({length:500},(_,i)=>({
+      name:"module_"+String(i).padStart(3,"0")+".py",mimeType:"text/plain",buffer:Buffer.from("pass\n")
+    }));
+    await page.locator("#files").setInputFiles(manyFiles);
+    await scan();
+    const rows=page.locator("#resultFileRows button");
+    assert.equal(await rows.count(),40);
+    assert.equal(await page.locator("#filePageStatus").innerText(),"Files 1–40 of 500");
+    for(let i=0;i<12;i++) await page.locator("#nextFiles").click();
+    assert.equal(await rows.count(),20);
+    assert.equal(await page.locator("#filePageStatus").innerText(),"Files 481–500 of 500");
+    assert.ok(await page.locator("#nextFiles").isDisabled());
+    await page.locator("#resultFileSearch").fill("module_498");
+    assert.equal(await rows.count(),1);
+    await rows.first().click();await page.locator("#source .line").first().waitFor();
+    assert.match(await page.locator(".viewer").innerText(),/module_498/);
+    await page.locator(".brand").click();
+    await page.locator("#newScan").click();
+    assert.ok(await page.locator("#scanSetup").isVisible());
+    await page.locator("#returnReport").click();
+    assert.ok(await page.locator("#dash").isVisible());
+    console.log("Verified a 500-file scan, bounded report rows, cross-page search and report restoration.");
     await page.goto(origin+"/#paste");
     await page.locator("#code").fill("result = 1 / 0");
     let release, entered;

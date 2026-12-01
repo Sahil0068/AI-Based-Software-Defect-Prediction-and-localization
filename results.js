@@ -2,6 +2,7 @@ function sourceIcon(ext){if(ext==='py')return `<svg viewBox="0 0 48 48" aria-hid
 /* Result overview and navigation share the current scan and its source viewer. */
 const severityColors = {high:'#ffa1a8', medium:'#ffb273', low:'#f4d779'};
 let overviewFilter = null;
+let overviewPage = 0;
 
 function issueCount(n) { return n + (n === 1 ? ' issue' : ' issues'); }
 
@@ -32,6 +33,7 @@ function renderResultCharts(scan) {
             const key = button.dataset.level ? 'severity' : 'category';
             const value = button.dataset.level || button.dataset.category;
             overviewFilter = overviewFilter?.value === value ? null : {key,value};
+            overviewPage = 0;
             renderResultFiles();
         };
     }
@@ -50,7 +52,10 @@ function renderResultFiles() {
     const order = Object.keys(severityColors);
     const rank = issues => Math.min(...issues.map(i=>order.indexOf(i.severity)), order.length);
     ranked.sort((a,b)=>rank(a.visible)-rank(b.visible)||b.visible.length-a.visible.length||a.file.name.localeCompare(b.file.name));
-    $('#resultFileRows').innerHTML = ranked.map(({file,issues,visible},idx) => {
+    const pages = Math.max(1, Math.ceil(ranked.length / pageSize));
+    overviewPage = Math.min(overviewPage, pages - 1);
+    const start = overviewPage * pageSize;
+    $('#resultFileRows').innerHTML = ranked.slice(start, start + pageSize).map(({file,issues,visible},idx) => {
         const severity = order[rank(visible)];
         return '<button type="button" data-result-row="'+idx+'"><span class="row-language">'+sourceIcon(file.language==='Java'?'java':'py')+'</span><span class="result-file-name"><strong>'+escapeHTML(file.name.split('/').pop())+'</strong><small>'+escapeHTML(file.name)+' · '+escapeHTML(file.language)+' · '+issueCount(issues.length)+'</small></span><span class="file-severity" style="color:'+(severityColors[severity]||'#a7b8c9')+'">'+(severity||'No findings')+'</span><span aria-hidden="true">›</span></button>';
     }).join('') || '<p>No files match this selection.</p>';
@@ -58,23 +63,34 @@ function renderResultFiles() {
     $('#overviewSelection').hidden = !overviewFilter && !query && kind==='all';
     document.querySelectorAll('#severityKeys button,#categoryBars button').forEach(b=>b.setAttribute('aria-pressed',String(!!overviewFilter && overviewFilter.value===(b.dataset.level||b.dataset.category))));
     for(const row of document.querySelectorAll('[data-result-row]')) row.onclick = () => {
-        const {file,visible} = ranked[Number(row.dataset.resultRow)];
+        const {file,visible} = ranked[start + Number(row.dataset.resultRow)];
         if (visible.length) selectIssue(report.findings.indexOf(visible[0]));
         else selectFile(file.name);
         $('#resultPanel').scrollIntoView({block:'start'});
     };
+    $('#resultFileNav').hidden = pages === 1;
+    $('#filePageStatus').textContent = ranked.length ? 'Files '+(start+1)+'–'+Math.min(start+pageSize,ranked.length)+' of '+ranked.length : '0 files';
+    $('#previousFiles').disabled = overviewPage === 0;
+    $('#nextFiles').disabled = overviewPage === pages - 1;
+    $('#resultFileRows').scrollTop = 0;
 }
 
+function firstFilePage() {
+    overviewPage = 0;
+    renderResultFiles();
+}
 function resetOverviewFilters() {
     overviewFilter=null;
     $('#resultFileSearch').value='';
     $('#resultFileKind').value='all';
-    renderResultFiles();
+    firstFilePage();
 }
 function renderResultsHome(scan) {
     renderResultCharts(scan);
-    $('#resultFileSearch').oninput=renderResultFiles;
-    $('#resultFileKind').onchange=renderResultFiles;
+    $('#resultFileSearch').oninput=firstFilePage;
+    $('#resultFileKind').onchange=firstFilePage;
+    $('#previousFiles').onclick=()=>{overviewPage--; renderResultFiles();};
+    $('#nextFiles').onclick=()=>{overviewPage++; renderResultFiles();};
     $('#overviewSelection').onclick=resetOverviewFilters;
     resetOverviewFilters();
 }
