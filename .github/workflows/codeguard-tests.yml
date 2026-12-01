@@ -41,6 +41,18 @@ jobs:
             sleep 1
           done
           NODE_PATH="$RUNNER_TEMP/codeguard-browser/node_modules" node tests/browser.cjs
+      - name: Verify the local scan workflow in WebKit
+        env:
+          CODEGUARD_CLOUD: '0'
+          PORT: '8011'
+          CODEGUARD_SCREENSHOTS: ${{ runner.temp }}/codeguard-ui
+        run: |
+          "$RUNNER_TEMP/codeguard-browser/node_modules/.bin/playwright" install --with-deps webkit
+          python website.py &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8011/healthz
+          NODE_PATH="$RUNNER_TEMP/codeguard-browser/node_modules" node tests/webkit.cjs
       - name: Save interface screenshots
         uses: actions/upload-artifact@v4
         with:

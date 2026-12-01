@@ -12,6 +12,7 @@ const pages = ["home", "projectOverview", "benchmarkEvidence", "projectRoadmap",
 const sections = ["Overview", "Hotspots", "Code health", "Refactoring targets", "Architecture", "Functions", "Findings", "Risk Drift", "Details"];
 const severityLabels = {high:"High", medium:"Medium", improvement:"Improvement"};
 const pageSize = 40, sourceSize = 120;
+const sourceFileLimit = 500, sourceByteLimit = 2000000;
 const selected = new Map(), lineCounts = new WeakMap();
 let route, selectionLimit = pageSize, duplicateCount = 0, revision = 0, busy = false;
 let report = null, sourceTexts = new Map(), group, page = 0, query = "", filter = "", sort = "priority", minimum = 0;
@@ -101,10 +102,10 @@ function routePage() {
   $("#consent").checked = false;
   setExpanded(false);
   if (previous) { $("#main").focus({preventScroll:true}); window.scrollTo(0,0); }
-  updateRunButton();
+  updateScanDetails();
 }
 function updateRunButton() {
-  $("#go").disabled = busy;
+  $("#go").disabled = busy || $(".capacity").classList.contains("over-limit");
   $("#cancelScan").hidden = !busy;
   $("#scanForm").classList.toggle("working",busy);
   $("#status").setAttribute("aria-busy", String(busy));
@@ -126,7 +127,37 @@ $("#formNote").textContent = hosted ? "The hosted server receives selected sourc
 $("#consentLabel").hidden = !hosted;
 window.addEventListener("hashchange", routePage);
 $("#trySample").onclick = () => { changed(); $("#code").value = examples[exampleLanguage].code; $("#pasteLanguage").value = exampleLanguage; };
-for (const id of ["code","pasteLanguage","project"]) $("#"+id).addEventListener("input", changed);
+$("#project").addEventListener("input",changed);
+for (const id of ["code","pasteLanguage"]) $("#"+id).addEventListener("input",()=>{
+  changed();
+  updateScanDetails();
+});
+$("#pasteExample").onclick = () => {
+  if ($("#code").value) return;
+  changed();
+  $("#code").value = examples[$("#pasteLanguage").value].code;
+  updateScanDetails();
+  $("#code").focus();
+};
+function updateScanDetails() {
+  const paste = route === "paste";
+  const source = $("#code").value;
+  const supported = [...selected].filter(([path]) => sourceType(path));
+  const size = paste ? new Blob([source]).size : supported.reduce((sum,[,file])=>sum+file.size,0);
+  const count = paste ? Number(Boolean(source.trim())) : supported.length;
+  const skipped = paste ? 0 : selected.size - count;
+  $("#sourceCount").textContent = fmt(count);
+  $("#skipCount").textContent = fmt(skipped);
+  $("#skipRow").hidden = skipped === 0;
+  $("#capacityMeter").value = size;
+  $("#capacityText").textContent = (size >= 1000000 ? (size/1000000).toFixed(2)+" MB" : bytes(size)) + " / 2 MB";
+  const over = count > sourceFileLimit || size > sourceByteLimit;
+  $(".capacity").classList.toggle("over-limit",over);
+  $("#inputLimit").textContent = over ? (count > sourceFileLimit ? "Remove files to stay within the 500-file limit." : "Reduce the source size to 2 MB or less.") :
+    paste ? (source ? fmt(source.split(/\r\n?|\n/).length - Number(/(?:\r\n?|\n)$/.test(source)))+" source lines" : "One pasted file per scan") : "Up to 500 supported files";
+  $("#pasteExample").hidden = Boolean(source);
+  updateRunButton();
+}
 function addFiles(entries) {
   changed();
   for (const {file,path} of entries) {
@@ -137,22 +168,43 @@ function addFiles(entries) {
 }
 function drawSelection() {
   const entries = [...selected];
-  const supported = entries.filter(([path]) => sourceType(path));
-  $("#dropStatus").textContent = entries.length ? fmt(entries.length) + " selected · " + fmt(supported.length) + " supported · " + bytes(supported.reduce((n,[,f]) => n+f.size,0)) + (duplicateCount ? " · "+duplicateCount+" duplicate selection(s) ignored" : "") : "";
-  $("#clear").hidden = !entries.length;
-  $("#moreFiles").hidden = entries.length <= selectionLimit;
-  $("#selectedFiles").innerHTML = entries.slice(0,selectionLimit).map(([path,f],i) => {
-    const type = sourceType(path);
-    return '<div class="selection-row"><span title="'+escapeHTML(path)+'"><span class="file-icon">'+sourceIcon(type==="Python"?"py":type==="Java"?"java":"other")+'</span> <span class="tag">'+(type || "Skipped")+'</span> '+escapeHTML(path)+'</span><small>'+bytes(f.size)+' · '+(type ? '<button type="button" data-meta="'+i+'">File details</button>' : 'Unsupported type')+'</small><button type="button" aria-label="Remove '+escapeHTML(path)+'" data-remove="'+i+'">Remove</button></div>';
-  }).join("");
+  const search = $("#queueSearch").value.trim().toLowerCase();
+  const kind = $("#queueKind").value;
+  const matching = entries.filter(([path])=>path.toLowerCase().includes(search) && (!kind || (sourceType(path)||"Skipped")===kind));
+  $("#selectionPanel").hidden = !entries.length;
+  $("#dropStatus").textContent = (search || kind ? fmt(matching.length)+" matching · " : "") + fmt(entries.length)+" selected" +
+    (duplicateCount ? " · "+fmt(duplicateCount)+" duplicate selection(s) ignored" : "");
+  $("#moreFiles").hidden = matching.length <= selectionLimit;
+  $("#selectedFiles").innerHTML = matching.slice(0,selectionLimit).map(([path,file])=>{
+    const type=sourceType(path), name=path.split("/").pop(), folder=path.slice(0,path.length-name.length);
+    const icon=sourceIcon(type==="Python"?"py":type==="Java"?"java":"other");
+    const key=escapeHTML(path);
+    return '<div class="selection-row"><span class="queue-name" title="'+key+'"><span class="file-icon">'+icon+'</span><span><strong>'+escapeHTML(name)+'</strong><small>'+escapeHTML(folder || type || "Skipped type")+'</small></span></span>'+
+      '<span class="queue-meta"><span class="queue-bytes">'+bytes(file.size)+' · </span>'+(type?'<button type="button" data-meta="'+key+'">File details</button>':'Skipped type')+
+      '</span><button type="button" title="Remove file" aria-label="Remove '+key+'" data-remove="'+key+'">×</button></div>';
+  }).join("") || (entries.length ? '<p class="queue-empty">No selected files match this filter.</p>' : "");
+  updateScanDetails();
 }
+function resetQueueView() {
+  selectionLimit = pageSize;
+  drawSelection();
+}
+$("#queueSearch").oninput = resetQueueView;
+$("#queueKind").onchange = resetQueueView;
 $("#selectedFiles").onclick = async event => {
   const btn = event.target.closest("button");
   if (!btn) return;
-  const [path,file] = [...selected][Number(btn.dataset.remove ?? btn.dataset.meta)] || [];
+  const path = btn.dataset.remove ?? btn.dataset.meta;
+  const file = selected.get(path);
   if (!file) return;
-  if (btn.hasAttribute("data-remove")) { changed(); selected.delete(path); drawSelection(); return; }
-  if (file.size > 2000000) { btn.textContent = "Over the scan limit"; return; }
+  if (btn.hasAttribute("data-remove")) {
+    changed(); selected.delete(path);
+    if (!selected.size) { $("#queueSearch").value=""; $("#queueKind").value=""; duplicateCount=0; }
+    drawSelection();
+    (selected.size ? $("#queueSearch") : $("#chooseFiles")).focus({preventScroll:true});
+    return;
+  }
+  if (file.size > sourceByteLimit) { btn.textContent = "Over the scan limit"; return; }
   try {
     if (!lineCounts.has(file)) lineCounts.set(file, file.text().then(text => text ? text.split(/\r\n?|\n/).length - Number(/(?:\r\n?|\n)$/.test(text)) : 0));
     btn.textContent = fmt(await lineCounts.get(file))+" lines · "+new Date(file.lastModified).toLocaleDateString();
@@ -160,7 +212,7 @@ $("#selectedFiles").onclick = async event => {
   } catch { btn.textContent = "Could not read metadata"; }
 };
 $("#moreFiles").onclick = () => { selectionLimit += pageSize; drawSelection(); };
-$("#clear").onclick = () => { changed(); selected.clear(); selectionLimit=pageSize; duplicateCount=0; drawSelection(); };
+$("#clear").onclick = () => { changed(); selected.clear(); $("#queueSearch").value=""; $("#queueKind").value=""; duplicateCount=0; resetQueueView(); $("#chooseFiles").focus(); };
 for (const [button,input] of [["chooseFiles","files"],["chooseFolder","folder"]]) {
   $("#"+button).onclick = () => $("#"+input).click();
   $("#"+input).onchange = event => {
@@ -206,7 +258,7 @@ async function prepareScan(signal) {
   if (route === "paste") {
     const code = $("#code").value;
     if (!code.trim()) throw Error("Paste some Python or Java source first.");
-    if (new Blob([code]).size > 2000000) throw Error("Pasted source exceeds 2 MB.");
+    if (new Blob([code]).size > sourceByteLimit) throw Error("Pasted source exceeds 2 MB.");
     return {files:[{name:"pasted_code."+$("#pasteLanguage").value, code}], skipped:[]};
   }
   const supported = [], skipped = [];
@@ -215,7 +267,7 @@ async function prepareScan(signal) {
     else skipped.push({name,reason:"Unsupported file type"});
   }
   if (!supported.length) throw Error("Select at least one Python (.py) or Java (.java) file.");
-  if (supported.length > 500 || supported.reduce((sum,[,f])=>sum+f.size,0)>2000000)
+  if (supported.length > sourceFileLimit || supported.reduce((sum,[,f])=>sum+f.size,0)>sourceByteLimit)
     throw Error("Select up to 500 source files with a combined size of 2 MB or less.");
   const files = [];
   for (const [name,file] of supported) {
@@ -270,6 +322,7 @@ function showReport() {
   const d=report, s=d.summary;
   setReportVisible(true);
   $("#reportTitle").textContent=d.project;
+  $("#firstFinding").hidden = !d.findings.length;
   const date = d.completed_at ? new Date(d.completed_at) : null;
   const time = date && !Number.isNaN(date.valueOf()) ? date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})+" · " : "";
   $("#reportMeta").textContent=time+fmt(s.duration_ms)+" ms · "+(d.cloud_mode?"Hosted scan":"Local scan");
@@ -350,10 +403,11 @@ function drawList() {
   const rows=items.map((item,i)=>({item,i})).filter(({item})=>[item.file,item.name,item.title,item.category,item.function].filter(Boolean).join(" ").toLowerCase().includes(query)&&(!filter||item.display_severity===filter)&&item.risk>=minimum);
   if(sort==="name")rows.sort((a,b)=>(a.item.file||a.item.name).localeCompare(b.item.file||b.item.name)||(a.item.line||0)-(b.item.line||0));
   const body=rows.slice(page*pageSize,(page+1)*pageSize).map(({item:x,i})=>{
-    if(findings) return '<button class="issue-card" data-issue="'+i+'">'+tag(x.display_severity)+' <strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.file)+' · line '+x.line+' · '+escapeHTML(x.scope||x.function||"File scope")+' · '+escapeHTML(x.category)+'</small></button>';
+    if(findings) return '<button class="issue-card" data-issue="'+i+'">'+tag(x.display_severity)+'<span><strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.file)+' · '+escapeHTML(x.scope||x.function||"File scope")+'</small></span><span class="line-ref">L'+x.line+'</span></button>';
     if(funcs) return '<button class="rowbtn" data-func="'+i+'"><strong>'+escapeHTML(x.name)+'()</strong> '+x.risk+'/100<small>'+escapeHTML(x.file)+' · lines '+x.line+'–'+x.end_line+' · complexity '+x.complexity+' · nesting '+x.nesting+'</small></button>';
     const info=group==="Architecture"?x.classes_count+' classes · '+x.functions_count+' functions / methods · Imports: '+(x.imports.join(", ")||"none"):x.alerts.length+' findings · '+fmt(x.loc)+' nonblank lines';
-    return '<button class="rowbtn" data-file="'+i+'"><strong>'+escapeHTML(x.name)+'</strong> '+x.risk+'/100<small>'+escapeHTML(x.language+' · '+info)+'</small></button>';
+    const fileName=escapeHTML(x.name.split("/").pop());
+    return '<button class="rowbtn file-review-row" data-file="'+i+'"><span class="file-icon">'+sourceIcon(x.language==="Java"?"java":"py")+'</span><span><strong>'+fileName+'</strong><small>'+escapeHTML(x.name)+' · '+escapeHTML(info)+'</small></span><span class="index-score" aria-label="Review index '+x.risk+' out of 100">'+x.risk+'<small>/100</small></span></button>';
   }).join("");
   list.innerHTML='<p>'+fmt(rows.length)+' matching '+(findings?'findings':funcs?'functions / methods':'files')+'</p>'+(body||'<p>No matches for this view.</p>')+pager(rows.length,pageSize,page,"page");
 }
@@ -380,11 +434,13 @@ function selectIssue(index) {
   const a=report.findings[index];
   if (!a) return;
   selectFile(a.file,a.line,index);
+  focusSourceLine();
+}
+function focusSourceLine() {
   const active=$("#source .selected");
-  if(active) {
-    $("#source").scrollTop=Math.max(0,active.offsetTop-45);
-    $("#source").focus({preventScroll:true});
-  }
+  if (!active) return;
+  active.scrollIntoView({block:"nearest",inline:"nearest"});
+  $("#source").focus({preventScroll:true});
 }
 function fileTree() {
   const root={dirs:new Map(),files:[]};
@@ -443,7 +499,7 @@ function drawViewer() {
     const target=hits.length?hits[0]:issue;
     const note=a?a.title:practices.get(line);
     const practiceLabel=note&&!a?' role="group" aria-label="Line '+line+'. '+escapeHTML(note)+'"':'';
-    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+practiceLabel+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+sourceMarkup(s,file.language,current?.line===line?current:null)+'</span></div>';
+    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(viewer.line===line&&(issue!==null||viewer.jumped)?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+practiceLabel+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+sourceMarkup(s,file.language,current?.line===line?current:null)+'</span></div>';
   }).join("");
   const factors=fn?'<div class="issue-detail"><h3>'+escapeHTML(fn.name)+'() · lines '+fn.line+'–'+fn.end_line+'</h3>'+Object.entries(fn.factors).map(([k,n])=>progressRow(k,n,30)).join("")+'<p>Heuristic review index '+fn.risk+'/100.</p>'+(file.language==="Python"?'<p>Experimental rankings · BugsInPy '+(fn.bugs_inpy_ml_score==null?'unavailable':fn.bugs_inpy_ml_score+'/100')+' · QuixBugs '+(fn.experimental_ml==null?'unavailable':fn.experimental_ml+'/100 near line '+fn.ml_line)+'. These scores rank candidates and are uncalibrated.</p>':'')+'</div>':"";
   const fileIssues=[...indices.values()].flat().sort((a,b)=>report.findings[a].line-report.findings[b].line||a-b);
@@ -462,7 +518,8 @@ function drawViewer() {
   const explorer = '<aside class="file-pane"><h3>'+uiIcon("folder")+' Explorer <small>'+fmt(report.files.length)+'</small></h3>'+
     '<label class="tree-search">'+uiIcon("search")+'<input type="search" id="treeSearch" aria-label="Find a source file" placeholder="Find a file" value="'+escapeHTML(explorerQuery)+'"></label>'+
     '<div class="tree" id="sourceTree">'+fileTree()+'</div></aside>';
-  const editor = '<section class="viewer" aria-label="Original source">'+title+tools+
+  const jump = file.source_lines.length ? '<form class="jump-form" id="jumpForm"><label for="jumpLine">Go to line</label><input id="jumpLine" type="number" required min="1" max="'+file.source_lines.length+'" inputmode="numeric" placeholder="1–'+file.source_lines.length+'"><button>Go</button></form>' : "";
+  const editor = '<section class="viewer" aria-label="Original source">'+title+tools+jump+
     '<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+
     '</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+fileSummary+'</section>';
   const empty = topIssue ? '<p>Select a marked line or open the first finding for this file.</p><button data-issue="'+top+'">'+escapeHTML(topIssue.title)+' · line '+topIssue.line+'</button>' :
@@ -470,6 +527,17 @@ function drawViewer() {
   const inspector = '<aside class="inspector" aria-label="Finding explanation"><h3>'+uiIcon("inspect")+
     ' Inspector</h3>'+(details||factors||empty)+good+'</aside>';
   $("#resultPanel").innerHTML='<div class="explorer">'+explorer+editor+inspector+(current?comparison(current,file.language):'')+'</div>';
+  if ($("#jumpForm")) $("#jumpForm").onsubmit = event => {
+    event.preventDefault();
+    const line=$("#jumpLine").valueAsNumber;
+    if (!Number.isInteger(line) || line<1 || line>file.source_lines.length) return;
+    const hit=indices.get(line)?.[0];
+    if (hit!==undefined) { selectIssue(hit); return; }
+    viewer.line=line; viewer.offset=Math.floor((line-1)/sourceSize);
+    viewer.issue=null; viewer.fn=null; viewer.jumped=true;
+    drawViewer();
+    focusSourceLine();
+  };
   $("#treeSearch").oninput = event => {
     explorerQuery=event.target.value;
     $("#sourceTree").innerHTML=fileTree();
