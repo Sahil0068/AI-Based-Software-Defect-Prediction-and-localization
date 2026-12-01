@@ -2,7 +2,7 @@
 
 ## Project summary
 
-**CodeGuard: AI-Based Software Defect Prediction and Explainable Localization System** is a Python review prototype with an offline laptop mode and an optional hosted phone mode. It ranks files and functions for human investigation, points to selected source patterns, and explains the factors behind its review-priority index. It also presents the project's dataset experiments separately from the live Python source analyzer.
+**CodeGuard · AI-Based Software Defect Prediction and Localization** is a Python and Java review application with an offline laptop mode and an optional hosted phone mode. It ranks files and functions for human investigation, points to selected source patterns, and explains the factors behind its review-priority index. It also presents the project's dataset experiments separately from the live Python source analyzer.
 
 The analyzer does not prove that code contains a defect. A high score is a cue for review and testing, not a calibrated probability.
 
@@ -45,19 +45,19 @@ Each function receives a 0–100 heuristic score from five displayed factors:
 | Parameter count | 10 |
 | Selected warning patterns | 30 |
 
-These weights make the score explainable, but they are not learned or calibrated probabilities. The whole-project index combines the highest function score with a line-weighted average; files without functions receive a simpler structure score.
+These weights make the score explainable, but they are not learned or calibrated probabilities. Each file index combines the highest function score with a line-weighted average; files without functions receive a simpler structure score.
 
 ### User-facing features
 
-- Scan a folder of Python files or paste one Python file.
+- Choose individual files, select or drop a folder, or paste one Python or Java file.
 - View file risk bars, ranked functions, pattern findings, and source lines.
 - Search filenames and filter the hotspot list by a minimum review index.
-- View a green/yellow/red distribution of files, based on documented heuristic score bands.
+- View counts by heuristic priority, static finding severity and source language.
 - Inspect an architecture snapshot with each file's classes, functions, nonblank lines, and distinct imports.
 - Select a function to see its score-factor breakdown.
 - Compare repeated scans by project name using locally stored compact summaries.
 - Download a CSV report containing file/function scores and findings.
-- Use the VS Code extension to request analysis of the current Python file.
+- Inspect exact source lines, read proposed changes and export a complete CSV report.
 
 ## Dataset experiments and evidence
 
