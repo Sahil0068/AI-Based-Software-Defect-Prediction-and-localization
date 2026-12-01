@@ -195,6 +195,9 @@ function resetQueueView() {
   drawSelection();
 }
 $("#queueSearch").oninput = resetQueueView;
+$("#queueSearch").onkeydown = event => {
+  if (event.key === "Enter") event.preventDefault();
+};
 $("#queueKind").onchange = resetQueueView;
 $("#selectedFiles").onclick = async event => {
   const btn = event.target.closest("button");

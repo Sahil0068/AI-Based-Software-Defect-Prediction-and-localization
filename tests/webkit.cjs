@@ -10,6 +10,8 @@ async function main() {
     const errors = [];
     page.on("pageerror",error=>errors.push(error.message));
     const origin = "http://127.0.0.1:"+(process.env.PORT || 8011);
+    let scans = 0;
+    page.on("request",request=>{ if(request.method()==="POST" && request.url()===origin+"/analyze") scans++; });
     await page.goto(origin+"/#folder");
     assert.equal(await page.locator("#modeLabel").innerText(),"Local analysis");
     const left = await page.locator(".source-card").boundingBox();
@@ -22,6 +24,9 @@ async function main() {
       file("notes.txt",Buffer.from("skip"))
     ]);
     assert.equal(await page.locator("#sourceCount").innerText(),"2");
+    await page.locator("#queueSearch").fill("Book");
+    await page.locator("#queueSearch").press("Enter");
+    await page.locator("#queueSearch").fill("");
     await page.locator("#queueKind").selectOption("Skipped");
     await page.getByRole("button",{name:"Remove notes.txt"}).click();
     assert.equal(await page.locator("#skipRow").isVisible(),false);
@@ -33,6 +38,7 @@ async function main() {
     assert.ok(await page.locator("#go").isEnabled());
     await page.locator("#go").click();
     await page.locator("#firstFinding").click();
+    assert.equal(scans,1);
     await page.locator("#jumpLine").fill("139");
     await page.locator("#jumpLine").press("Enter");
     assert.equal(await page.locator("#source .selected .ln").innerText(),"139");
