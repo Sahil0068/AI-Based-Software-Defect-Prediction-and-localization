@@ -57,13 +57,13 @@ A trial using a 0.30 prediction threshold found 73% of the defective modules in 
 
 The project includes `dataset/benchmarks/bugsinpy_inventory.csv`, a snapshot of the official BugsInPy metadata index with 501 bug records across 17 Python projects. Source: [BugsInPy](https://github.com/soarsmu/BugsInPy).
 
-An initial BugsInPy pilot sampled up to five bug IDs from each project (82 bug cases). Among 93 changed-file cases where a patch location mapped to a function, CodeGuard's transparent function-priority heuristic ranked a changed function in the Top-1 for 32.3%, Top-3 for 54.8%, and Top-5 for 62.4%. These are localization results against fix-associated line locations, not proof of root cause and not results from the QuixBugs ML model.
+The earlier BugsInPy heuristic pilot sampled 82 bug records and measured CodeGuard's transparent function-priority score. It is retained as a separate baseline experiment; it is not the ML evaluation.
 
-A full function-level dataset was prepared from the available BugsInPy records. It contains 34,871 function candidates from 562 changed-file cases across 17 projects; 1,190 functions overlap an old-side patch location. The source code is fetched for analysis and is not stored in the CSV; a hashed token matrix and numeric feature table are saved for repeatable training.
+The full function-level ML study attempted all 501 inventory records across 17 projects. It produced 34,871 candidate functions from 562 changed-file cases, including 1,190 functions overlapping old-side patch locations. Five-fold GroupKFold held out complete projects. Average precision was 5.75% versus a 3.41% positive-label rate. Top-1 / Top-3 / Top-5 was 17.4% / 34.7% / 45.9%, below the transparent heuristic's 22.2% / 41.5% / 52.9%. Some files could not be mapped or fetched. The labels indicate fix-associated locations, not verified root causes.
 
-The Python model uses five-fold GroupKFold evaluation with complete projects held out. Average precision was 5.75%, compared with a 3.41% positive-label rate. Top-1 / Top-3 / Top-5 localization was 17.4% / 34.7% / 45.9%; the transparent heuristic reached 22.2% / 41.5% / 52.9% on the same cases. This is evidence of some learned signal, but the ML model did not beat the heuristic for Top-K localization and remains experimental. Labels are fix-associated locations, not verified root causes. JM1 remains a separate historical C-module experiment; there is still no Java-trained model.
-
-Rebuild with `python dataset/benchmarks/build_bugsinpy_function_dataset.py` and train/evaluate with `python dataset/benchmarks/train_bugsinpy_function_model.py`. Generated artifacts include `bugsinpy_function_dataset.csv`, `bugsinpy_function_text_features.npz`, `bugsinpy_function_model.joblib`, `bugsinpy_ml_report.json`, and `bugsinpy_ml_predictions.csv` under `dataset/benchmarks/`. The BugsInPy repository currently has no repository license file; review the terms of each underlying project before redistributing source or derived artifacts. Do not bundle raw BugsInPy source files.
+A separate exact-line study now attempts the same 501-record inventory. It mapped 649,615 nonblank line candidates across 552 changed-file cases in 17 projects; 6,289 lines were selected by old-side patch locations. In five-fold project-held-out evaluation, Top-1 was 20/552 (3.6%), Top-3 was 36/552 (6.5%), and Top-5 was 57/552 (10.3%). The expected random-ranking rates were 3.0%, 6.6%, and 9.7%, respectively; average precision was 1.03% versus a 0.97% positive rate. This line model is close to random and is not used as a dependable live prediction. QuixBugs' 34 labeled lines remain a small separate benchmark, with Top-1 8/33 (24%). More data exposed the weakness; it did not establish reliable exact-line localization.
+Rebuild with `python dataset/benchmarks/build_bugsinpy_function_dataset.py` and train/evaluate with `python dataset/benchmarks/train_bugsinpy_function_model.py`. Generated artifacts include `bugsinpy_function_dataset.csv`, `bugsinpy_function_text_features.npz`, `bugsinpy_function_model.joblib`, `bugsinpy_ml_report.json`, and `bugsinpy_ml_predictions.csv` under `dataset/benchmarks/`. For the expanded line study, run python dataset/benchmarks/build_bugsinpy_line_dataset.py and then python dataset/benchmarks/train_bugsinpy_line_model.py. The builder fetches source only in memory and writes feature tables and hashed text features, not raw source. The generated line table is about 92 MB and is intentionally not committed; rerun the builder to recreate it. The line model and compact report are saved under dataset/benchmarks/.
+The BugsInPy repository currently has no repository license file; review the terms of each underlying project before redistributing source or derived artifacts. Do not bundle raw BugsInPy source files.
 
 \- `module\_risk\_ranking.csv` — test modules ranked by predicted risk
 
@@ -254,5 +254,7 @@ I compared a text-only line classifier with one that also used simple code-struc
 
 
 Adding code features improved Top-1 and Top-3, but lowered Top-5. The results are mixed. The dataset contains only 34 defective-line examples, so this is an early experiment and the model is not reliable enough for real code review.
+
+
 
 

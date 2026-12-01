@@ -93,10 +93,15 @@ The current small line dataset contains 344 labeled lines from 33 programs: 34 d
 
 This is preliminary evidence from a small dataset, not dependable general-purpose localization. A changed line can be related to a fix without being the original cause.
 
+### Expanded BugsInPy line-level study
+
+To broaden the 34-line QuixBugs experiment, a new study mapped old-side fix-patch locations to lines in the full available BugsInPy inventory. It attempted all 501 bug records across 17 projects and produced 649,615 nonblank line candidates in 552 changed-file cases, with 6,289 patch-associated lines. The raw source was used in memory and not saved.
+
+Five-fold GroupKFold kept entire projects out of training. The model found a patch-associated line at Top-1 in 20/552 cases (3.6%), Top-3 in 36/552 (6.5%), and Top-5 in 57/552 (10.3%). Random-ranking expectations were 3.0%, 6.6%, and 9.7%; average precision was 1.03% versus 0.97% prevalence. This is near-random performance, so the model is not presented as a dependable live line predictor. A patch-touched line is also not guaranteed to be the root cause.
 ## Data strategy
 
 - **JM1:** keep it for the historical module-level benchmark.
-- **BugsInPy:** the project includes an inventory of 501 bug records across 17 Python projects (`dataset/benchmarks/bugsinpy_inventory.csv`). A pilot sampled up to five bug IDs per project: 82 cases, 105 changed Python files, and 93 eligible file cases where a changed line mapped to a function. CodeGuard's transparent heuristic ranked a changed function in the top 1 for 32.3% of eligible cases, top 3 for 54.8%, and top 5 for 62.4%. This measures the live heuristic, not the QuixBugs-trained ML model. A changed line is a fix-associated proxy, not guaranteed root cause.
+- **BugsInPy:** all 501 inventory records have now been attempted in separate full function- and line-level studies. The function model uses 34,871 candidates from 562 changed-file cases with project-held-out folds; average precision was 5.75% versus 3.41% prevalence, and Top-K remained below the transparent heuristic. The line model uses 649,615 line candidates from 552 cases; its Top-1 was 3.6%, close to the 3.0% random expectation. The earlier 82-record heuristic pilot remains a separate baseline only. Both studies use fix-patch locations as proxies, not verified root-cause labels.
 - **Uploaded Python projects:** analyze their structure with the local AST-based checks. Do not apply the JM1 classifier to Python and describe it as validated Python defect prediction.
 
 ## Proposed model comparison
@@ -109,8 +114,8 @@ The next benchmark study should compare a majority-class baseline, Logistic Regr
 - The pattern checks cover a subset of possible problems and can miss real defects or flag harmless code.
 - JM1 describes older C modules. Its scores are kept separate from source-code analysis and do not validate Python or Java predictions.
 - The BugsInPy Python model was evaluated with projects held out, but its average precision was 5.75% against a 3.41% positive-label rate, and its Top-K results were below the transparent heuristic. It is experimental, not dependable general-purpose detection.
-- BugsInPy labels map functions touched by bug-fix patches; a changed location is not guaranteed to be the original cause. Some records/files also could not be mapped to a function or downloaded.
-- QuixBugs is small and class-imbalanced; its line-level ML results are preliminary. Java has no trained ML model; Java scanning uses lightweight structural and source-pattern rules and does not compile projects.
+- BugsInPy patch labels are proxies, not verified root causes. Some records/files could not be mapped or downloaded. The full exact-line model is near random at Top-K, so dependable line localization remains unsolved.
+- QuixBugs has only 34 defective-associated line labels. The larger BugsInPy line study did not improve exact-line reliability. Java has no trained ML model; Java scanning uses lightweight structural and source-pattern rules and does not compile projects.
 - Risk Drift records score summaries, not Git-based change history or verified defect history.
 - More independently licensed datasets, stronger Python/Java model comparisons, calibration, SHAP explanations, and external replication remain future work.
 - Developer-led workflow: CodeGuard ranks review and test targets and explains why they were prioritized; developers use tests and project context to decide changes.
@@ -121,7 +126,7 @@ The next benchmark study should compare a majority-class baseline, Logistic Regr
 2. Paste a small Python example or select a project folder.
 3. Review the file ranking, function ranking, line findings, and factor explanation.
 4. Download the CSV report and explain that its score prioritizes review; it does not prove a defect.
-5. Show JM1, QuixBugs, and the project-held-out BugsInPy ML study; explain that its labels are patch-location proxies and its Top-K scores remain below the heuristic.
+5. Show JM1, QuixBugs, and both full-inventory BugsInPy studies. Explain that the function ML trails the heuristic and exact-line Top-1 is close to random; both use patch-location proxy labels.
 
 ## Team work plan
 
@@ -129,7 +134,7 @@ The next benchmark study should compare a majority-class baseline, Logistic Regr
 |---|---|
 | Dataset and ML | JM1 audit, baseline/model comparison, reproducible metrics |
 | Python analysis | AST metrics, code-quality review rules, clear finding descriptions |
-| Localization | Expand BugsInPy evaluation to all records; validate labels and compare Top-K and MRR |
+| Localization | Improve exact-line ranking with verified root-cause labels and independently licensed benchmarks; current BugsInPy line Top-1 is 3.6% |
 | Web app and integration | Connect modules, preserve transparent explanations, prepare a reliable demo |
 
 Each workstream should test its own module and help integrate it; integration should not be left to one person at the end.
@@ -149,4 +154,6 @@ Open `http://127.0.0.1:8000` in a browser and leave the server window open while
 ## Java source scanning
 
 The website also accepts Java .java files alongside Python. Java results are generated by lightweight structural and source-pattern checks. They are not compiler diagnostics, and the Python-trained ML model is not applied to Java. Scores are review priorities only.
+
+
 

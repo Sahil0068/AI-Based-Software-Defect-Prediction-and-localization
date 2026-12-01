@@ -1,0 +1,2 @@
+{"features":["line_length","indentation","operator_count","has_control_keyword","has_return","relative_position","function_risk","function_complexity","function_nesting","function_size","function_parameter_count","function_finding_count","is_comment","context_line_length","neighbor_operator_count"]}
+

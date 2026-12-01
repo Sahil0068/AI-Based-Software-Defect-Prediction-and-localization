@@ -2,7 +2,14 @@
 __pycache__/
 *.py[cod]
 data/
+dataset/benchmarks/bugsinpy_function_dataset.csv
+dataset/benchmarks/bugsinpy_function_text_features.npz
+dataset/benchmarks/bugsinpy_ml_predictions.csv
+dataset/benchmarks/bugsinpy_line_dataset.csv
+dataset/benchmarks/bugsinpy_line_text_features.npz
+dataset/benchmarks/bugsinpy_line_ml_predictions.csv
 dataset/QuixBugs-master/
 !dataset/QuixBugs-master/
 dataset/QuixBugs-master/*
 !dataset/QuixBugs-master/line_localization_model.joblib
+

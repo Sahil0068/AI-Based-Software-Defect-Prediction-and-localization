@@ -54,48 +54,31 @@ def score(cyclo,nesting,size,params,warnings):
 
 BUGSPY_FEATURES = ["nonblank_lines", "complexity", "nesting", "parameter_count", "finding_count", "branch_count", "loop_count", "call_count", "return_count", "operator_count", "avg_line_length", "comment_ratio"]
 
-def bugsinpy_features(code, complexity, nesting, params, warnings):
-    lines = (code or "").splitlines()
-    try:
-        tree = ast.parse(textwrap.dedent(code or "pass"))
-        nodes = list(ast.walk(tree))
-    except (SyntaxError, ValueError):
-        nodes = []
-    nonblank = [line for line in lines if line.strip()]
-    return {
-        "nonblank_lines": len(nonblank),
-        "complexity": complexity,
-        "nesting": nesting,
-        "parameter_count": params,
-        "finding_count": warnings,
-        "branch_count": sum(isinstance(node, (ast.If, ast.IfExp, ast.BoolOp, ast.Try, ast.ExceptHandler)) for node in nodes),
-        "loop_count": sum(isinstance(node, (ast.For, ast.AsyncFor, ast.While)) for node in nodes),
-        "call_count": sum(isinstance(node, ast.Call) for node in nodes),
-        "return_count": sum(isinstance(node, ast.Return) for node in nodes),
-        "operator_count": sum(isinstance(node, (ast.BinOp, ast.UnaryOp, ast.Compare, ast.BoolOp)) for node in nodes),
-        "avg_line_length": round(sum(len(line) for line in nonblank) / max(len(nonblank), 1), 2),
-        "comment_ratio": round(sum(line.lstrip().startswith("#") for line in nonblank) / max(len(nonblank), 1), 4),
-    }
+BUGSPY_LINE_FEATURES = [
+    "line_length", "indentation", "operator_count", "has_control_keyword", "has_return",
+    "relative_position", "function_risk", "function_complexity", "function_nesting",
+    "function_size", "function_parameter_count", "function_finding_count",
+    "is_comment", "context_line_length", "neighbor_operator_count",
+]
 
-def bugsinpy_ml_score(features, code):
-    """Return an uncalibrated, BugsInPy-trained function-ranking score (0-100)."""
-    global _bugspy_model
-    if not BUGSPY_MODEL_PATH.exists():
-        return None
-    try:
-        import joblib
-        import numpy as np
-        from scipy.sparse import csr_matrix, hstack
-        if _bugspy_model is None:
-            _bugspy_model = joblib.load(BUGSPY_MODEL_PATH)
-        bundle = _bugspy_model
-        vector = bundle["vectorizer"].transform([code or ""])
-        numeric = np.asarray([[features[key] for key in bundle["numeric_features"]]], dtype=np.float32)
-        numeric = csr_matrix(bundle["scaler"].transform(numeric))
-        matrix = hstack([vector, numeric], format="csr")
-        return round(float(bundle["model"].predict_proba(matrix)[0, 1]) * 100, 1)
-    except Exception:
-        return None
+def bugsinpy_line_features(line, previous, following, fn, relative_position):
+    return {
+        "line_length": len(line),
+        "indentation": len(line) - len(line.lstrip()),
+        "operator_count": len(re.findall(r"[=+\-*/%<>!]", line)),
+        "has_control_keyword": int(bool(re.search(r"\b(?:if|elif|else|for|while|try|except|raise)\b", line))),
+        "has_return": int(bool(re.search(r"\breturn\b", line))),
+        "relative_position": relative_position,
+        "function_risk": fn.get("risk", 0),
+        "function_complexity": fn.get("complexity", 1),
+        "function_nesting": fn.get("nesting", 0),
+        "function_size": fn.get("lines", 1),
+        "function_parameter_count": fn.get("params", 0),
+        "function_finding_count": len(fn.get("findings", [])),
+        "is_comment": int(line.lstrip().startswith("#")),
+        "context_line_length": len(previous) + len(following),
+        "neighbor_operator_count": len(re.findall(r"[=+\-*/%<>!]", previous + following)),
+    }
 
 def ml_values(lines):
     """Return QuixBugs model scores separately from the transparent heuristic."""
@@ -265,4 +248,6 @@ if __name__=='__main__':
     port=int(os.environ.get('PORT','8000'))
     print(f'CodeGuard: http://{host}:{port}  (Ctrl+C stops it)')
     ThreadingHTTPServer((host,port),App).serve_forever()
+
+
 

@@ -1,0 +1,309 @@
+{
+  "benchmark": "BugsInPy",
+  "task": "Rank source lines associated with bug-fix patches",
+  "label_warning": "Patch-touched old-side line is a fix-associated proxy; it may not be the original root cause.",
+  "line_candidates": 649615,
+  "patch_associated_lines": 6289,
+  "positive_fraction": 0.009681,
+  "projects": 17,
+  "changed_file_cases": 552,
+  "split": "5-fold GroupKFold; each test fold holds out complete projects",
+  "features": [
+    "hashed three-line context",
+    "line_length",
+    "indentation",
+    "operator_count",
+    "has_control_keyword",
+    "has_return",
+    "relative_position",
+    "function_risk",
+    "function_complexity",
+    "function_nesting",
+    "function_size",
+    "function_parameter_count",
+    "function_finding_count",
+    "is_comment",
+    "context_line_length",
+    "neighbor_operator_count"
+  ],
+  "classification_at_threshold_0_5": {
+    "precision": 0.0105,
+    "recall": 0.035,
+    "f1": 0.0162,
+    "average_precision": 0.0103,
+    "random_average_precision_reference": 0.0097,
+    "note": "Uncalibrated ranking score, not defect probability."
+  },
+  "localization_top_k": {
+    "cases": 552,
+    "top_1_hits": 20,
+    "top_1_rate": 0.0362,
+    "top_3_hits": 36,
+    "top_3_rate": 0.0652,
+    "top_5_hits": 57,
+    "top_5_rate": 0.1033,
+    "mean_reciprocal_rank": 0.0774
+  },
+  "per_project_localization_top_k": {
+    "PySnooper": {
+      "cases": 4,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.048
+    },
+    "ansible": {
+      "cases": 20,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 2,
+      "top_3_rate": 0.1,
+      "top_5_hits": 2,
+      "top_5_rate": 0.1,
+      "mean_reciprocal_rank": 0.0711
+    },
+    "black": {
+      "cases": 25,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0099
+    },
+    "cookiecutter": {
+      "cases": 5,
+      "top_1_hits": 1,
+      "top_1_rate": 0.2,
+      "top_3_hits": 1,
+      "top_3_rate": 0.2,
+      "top_5_hits": 1,
+      "top_5_rate": 0.2,
+      "mean_reciprocal_rank": 0.2368
+    },
+    "fastapi": {
+      "cases": 19,
+      "top_1_hits": 1,
+      "top_1_rate": 0.0526,
+      "top_3_hits": 3,
+      "top_3_rate": 0.1579,
+      "top_5_hits": 4,
+      "top_5_rate": 0.2105,
+      "mean_reciprocal_rank": 0.1303
+    },
+    "httpie": {
+      "cases": 5,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.031
+    },
+    "keras": {
+      "cases": 55,
+      "top_1_hits": 1,
+      "top_1_rate": 0.0182,
+      "top_3_hits": 3,
+      "top_3_rate": 0.0545,
+      "top_5_hits": 3,
+      "top_5_rate": 0.0545,
+      "mean_reciprocal_rank": 0.0484
+    },
+    "luigi": {
+      "cases": 34,
+      "top_1_hits": 1,
+      "top_1_rate": 0.0294,
+      "top_3_hits": 3,
+      "top_3_rate": 0.0882,
+      "top_5_hits": 4,
+      "top_5_rate": 0.1176,
+      "mean_reciprocal_rank": 0.0824
+    },
+    "matplotlib": {
+      "cases": 34,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0081
+    },
+    "pandas": {
+      "cases": 179,
+      "top_1_hits": 8,
+      "top_1_rate": 0.0447,
+      "top_3_hits": 10,
+      "top_3_rate": 0.0559,
+      "top_5_hits": 14,
+      "top_5_rate": 0.0782,
+      "mean_reciprocal_rank": 0.07
+    },
+    "sanic": {
+      "cases": 4,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0062
+    },
+    "scrapy": {
+      "cases": 49,
+      "top_1_hits": 3,
+      "top_1_rate": 0.0612,
+      "top_3_hits": 5,
+      "top_3_rate": 0.102,
+      "top_5_hits": 7,
+      "top_5_rate": 0.1429,
+      "mean_reciprocal_rank": 0.1262
+    },
+    "spacy": {
+      "cases": 8,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0513
+    },
+    "thefuck": {
+      "cases": 36,
+      "top_1_hits": 5,
+      "top_1_rate": 0.1389,
+      "top_3_hits": 9,
+      "top_3_rate": 0.25,
+      "top_5_hits": 19,
+      "top_5_rate": 0.5278,
+      "mean_reciprocal_rank": 0.2773
+    },
+    "tornado": {
+      "cases": 16,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0165
+    },
+    "tqdm": {
+      "cases": 9,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 0,
+      "top_5_rate": 0.0,
+      "mean_reciprocal_rank": 0.0147
+    },
+    "youtube-dl": {
+      "cases": 50,
+      "top_1_hits": 0,
+      "top_1_rate": 0.0,
+      "top_3_hits": 0,
+      "top_3_rate": 0.0,
+      "top_5_hits": 3,
+      "top_5_rate": 0.06,
+      "mean_reciprocal_rank": 0.0358
+    }
+  },
+  "folds": [
+    {
+      "fold": 1,
+      "held_out_projects": [
+        "pandas"
+      ],
+      "test_lines": 309450
+    },
+    {
+      "fold": 2,
+      "held_out_projects": [
+        "matplotlib"
+      ],
+      "test_lines": 92531
+    },
+    {
+      "fold": 3,
+      "held_out_projects": [
+        "ansible",
+        "scrapy",
+        "spacy",
+        "youtube-dl"
+      ],
+      "test_lines": 83004
+    },
+    {
+      "fold": 4,
+      "held_out_projects": [
+        "PySnooper",
+        "keras",
+        "sanic",
+        "thefuck",
+        "tornado"
+      ],
+      "test_lines": 82234
+    },
+    {
+      "fold": 5,
+      "held_out_projects": [
+        "black",
+        "cookiecutter",
+        "fastapi",
+        "httpie",
+        "luigi",
+        "tqdm"
+      ],
+      "test_lines": 82396
+    }
+  ],
+  "raw_source_saved": false,
+  "line_model_top_k_with_random_reference": {
+    "cases": 552,
+    "top_k": {
+      "1": {
+        "hits": 20,
+        "rate": 0.0362,
+        "random_expected_rate": 0.0299
+      },
+      "3": {
+        "hits": 36,
+        "rate": 0.0652,
+        "random_expected_rate": 0.0664
+      },
+      "5": {
+        "hits": 57,
+        "rate": 0.1033,
+        "random_expected_rate": 0.0972
+      }
+    }
+  },
+  "transparent_function_risk_top_k_with_random_reference": {
+    "cases": 552,
+    "top_k": {
+      "1": {
+        "hits": 10,
+        "rate": 0.0181,
+        "random_expected_rate": 0.0299
+      },
+      "3": {
+        "hits": 22,
+        "rate": 0.0399,
+        "random_expected_rate": 0.0664
+      },
+      "5": {
+        "hits": 35,
+        "rate": 0.0634,
+        "random_expected_rate": 0.0972
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "benchmark": "BugsInPy",
+  "task": "Rank source lines touched by bug-fix patches",
+  "inventory_bug_records_attempted": 501,
+  "projects": 17,
+  "changed_file_cases": 552,
+  "line_candidates": 649615,
+  "patch_associated_lines": 6289,
+  "other_line_candidates": 643326,
+  "positive_fraction": 0.009681,
+  "label_definition": "Nonblank source line selected by old-side unified patch location; fix-associated proxy, not verified root cause.",
+  "raw_source_saved": false,
+  "text_features_saved": "hashed line-context matrix; raw source text is not stored",
+  "skipped": {
+    "no changed source line inside a function": 59,
+    "file source/analysis unavailable: RuntimeError": 36
+  }
+}
