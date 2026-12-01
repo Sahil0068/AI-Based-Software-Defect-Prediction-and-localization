@@ -1,4 +1,4 @@
-const CACHE = "codeguard-shell-v2";
+const CACHE = "codeguard-shell-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", event => {
