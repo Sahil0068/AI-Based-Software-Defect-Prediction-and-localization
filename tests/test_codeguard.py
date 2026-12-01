@@ -122,6 +122,15 @@ class ScanTests(unittest.TestCase):
         self.assertEqual((4, "Fare.amount", "        return 1 / 0"), (item["line"], item["scope"], item["original"]))
         self.assertEqual(result["summary"]["physical_lines"], 4)
 
+    def test_multiline_comparison_columns(self):
+        src = "value = (name  # == in a comment\n         != None)\n"
+        a = self.scan(("a.py",src))["findings"][0]
+        self.assertEqual((a["line"],a["column"],a["end_column"]),(2,10,12))
+        self.assertEqual(a["original"][a["column"]-1:a["end_column"]-1], "!=")
+        src = 'value = "🚆" != None'
+        a = self.scan(("a.py",src))["findings"][0]
+        self.assertEqual(src[a["column"]-1:a["end_column"]-1], "!=")
+
     def test_request_bounds(self):
         for payload in [None, [], {}, {'code':'x'*2_000_001}, {'files':[{'name':'a.py','code':'pass'}]*501}]:
             with self.subTest(type=type(payload).__name__),self.assertRaises(ValueError):

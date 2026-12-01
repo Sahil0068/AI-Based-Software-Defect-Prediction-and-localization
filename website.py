@@ -2,6 +2,7 @@
 import ast, json, os, re, sqlite3, textwrap
 from bisect import bisect_right
 from collections import Counter
+from datetime import datetime, timezone
 from contextlib import closing
 from functools import lru_cache
 from time import perf_counter
@@ -381,7 +382,8 @@ def scan_project(payload):
                    severity_distribution={k: levels[k] for k in ("high","medium","low")},
                    files_without_detected_issues=sum(not f["alerts"] for f in files),
                    analysis_duration_seconds=elapsed)
-    return dict(project=project, summary=summary, upload_summary=upload_summary, skipped_files=skipped,
+    return dict(project=project, completed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                summary=summary, upload_summary=upload_summary, skipped_files=skipped,
                 analysis_duration_seconds=elapsed, files=files, functions=functions, priority=functions[:10],
                 findings=findings, skipped=skipped, history_data=hist, cloud_mode=IS_CLOUD,
                 note="Scores rank review effort. Python ML rankings are experimental. Java uses static checks.")

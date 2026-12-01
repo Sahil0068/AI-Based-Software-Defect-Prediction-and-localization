@@ -9,31 +9,88 @@ const bytes = n => n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KiB";
 const sourceType = name => /\.py$/i.test(name) ? "Python" : /\.java$/i.test(name) ? "Java" : "";
 const hosted = document.documentElement.dataset.scanMode !== "local";
 const pages = ["home", "projectOverview", "benchmarkEvidence", "projectRoadmap", "folder", "paste"];
-const sections = ["Hotspots", "Code health", "Refactoring targets", "Architecture", "Functions", "Findings", "Risk Drift", "Details"];
+const sections = ["Overview", "Hotspots", "Code health", "Refactoring targets", "Architecture", "Functions", "Findings", "Risk Drift", "Details"];
 const severityLabels = {high:"High", medium:"Medium", improvement:"Improvement"};
 const pageSize = 40, sourceSize = 120;
 const selected = new Map(), lineCounts = new WeakMap();
 let route, selectionLimit = pageSize, duplicateCount = 0, revision = 0, busy = false;
 let report = null, sourceTexts = new Map(), group, page = 0, query = "", filter = "", sort = "priority", minimum = 0;
 let viewer = null, expanded = false, installEvent, lastScanRoute;
+let controller = null;
+let explorerQuery = "";
+const uiIcon = name => '<svg class="ui-icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 const sourceIndex = new Map();
-const sample = 'def register_user(name, users=[]):\n    if name == None:\n        return None\n    users.append({"name": name, "active": True})\n    return users\n';
+const examples = {
+  py: {
+    file: "users.py", line: 1, title: "Shared default argument",
+    note: "Calls that omit users share the same list. A later call can inherit an earlier user.",
+    code: 'def register_user(name, users=[]):\n    if name == None:\n        return None\n    users.append({"name": name, "active": True})\n    return users\n'
+  },
+  java: {
+    file: "Booking.java", line: 3, title: "String reference comparison",
+    note: "Two strings with the same text can be different objects. Check whether the code needs text equality.",
+    code: 'class Booking {\n    boolean isReady(String status) {\n        if (status == "ready") {\n            return true;\n        }\n        return false;\n    }\n}\n'
+  }
+};
+let exampleLanguage = "py";
+function showSample(language) {
+  exampleLanguage = language;
+  const example = examples[language];
+  $("#sampleFile").textContent = example.file;
+  $("#sampleTitle").textContent = example.title;
+  $("#sampleNote").textContent = example.note;
+  $("#sampleCode").innerHTML = example.code.trimEnd().split("\n").map((line,index) =>
+    '<div class="demo-line '+(index+1===example.line?'marked':'')+'"><span class="ln">'+(index+1)+'</span><code>'+
+      highlight(line, language==="py" ? "Python" : "Java")+'</code></div>').join("");
+  document.querySelectorAll("[data-sample]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.sample===language)));
+}
+document.querySelectorAll("[data-sample]").forEach(b=>b.onclick=()=>showSample(b.dataset.sample));
+showSample("py");
 
+function setReportVisible(visible) {
+  $("#scanSetup").hidden = visible;
+  $("#dash").hidden = !visible;
+  $("#returnReport").hidden = visible || !report || lastScanRoute!==route;
+}
+$(".skip").onclick = event => {event.preventDefault();$("#main").focus();};
+$("#editScan").onclick = () => {
+  setReportVisible(false);
+  $("#project").focus();
+};
+$("#returnReport").onclick = () => {
+  setReportVisible(true);
+  $("#reportTitle").focus();
+};
+$("#newScan").onclick = () => {
+  if (route === "folder") { setReportVisible(false); $("#project").focus(); }
+  else if (report && lastScanRoute==="folder") lastScanRoute=null;
+};
+function cancelScan(announce=true) {
+  if (!controller) return;
+  revision++;
+  controller.abort();
+  controller=null;
+  busy=false;
+  updateRunButton();
+  if (announce) $("#status").textContent="Stopped waiting for results. A submitted scan may finish on the server.";
+}
+$("#cancelScan").onclick = () => cancelScan();
 function routePage() {
   const next = location.hash.slice(1);
   const previous = route;
   route = pages.includes(next) ? next : "home";
   const workflow = ["folder","paste"].includes(route);
   document.querySelectorAll("main > .page").forEach(el => el.hidden = el.id !== (workflow ? "workflowPage" : route));
-  document.querySelectorAll(".top nav a").forEach(a => {
+  document.querySelectorAll(".top nav a, .input-switch a").forEach(a => {
     if (a.hash === "#" + route) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
   $("#folderPane").hidden = route !== "folder";
   $("#pastePane").hidden = route !== "paste";
   $("#workflowTitle").textContent = route === "paste" ? "Review a pasted file" : "Scan files or a folder";
-  $("#dash").hidden = !workflow || !report || lastScanRoute !== route;
+  setReportVisible(Boolean(workflow && report && lastScanRoute===route));
   if (route !== previous) {
+    cancelScan(false);
     revision++;
     $("#error").textContent = $("#status").textContent = "";
     $("#consent").checked = false;
@@ -44,11 +101,16 @@ function routePage() {
 }
 function updateRunButton() {
   $("#go").disabled = busy;
+  $("#cancelScan").hidden = !busy;
+  $("#scanForm").classList.toggle("working",busy);
+  $("#status").setAttribute("aria-busy", String(busy));
   $("#go").textContent = busy ? "Analyzing…" : route === "paste" ? "Analyze file" : "Analyze selection";
 }
 function changed() {
   revision++;
-  $("#dash").hidden = true;
+  cancelScan(false);
+  setReportVisible(false);
+  $("#returnReport").hidden=true;
   report = null;
   sourceIndex.clear();
   sourceTexts.clear();
@@ -59,7 +121,7 @@ $("#modeLabel").textContent = hosted ? "Hosted analysis" : "Local analysis";
 $("#formNote").textContent = hosted ? "The hosted server receives selected source for this scan. History is disabled." : "Source stays on this computer. Local history stores summary metrics.";
 $("#consentLabel").hidden = !hosted;
 window.addEventListener("hashchange", routePage);
-$("#trySample").onclick = () => { changed(); $("#code").value = sample; $("#pasteLanguage").value = "py"; };
+$("#trySample").onclick = () => { changed(); $("#code").value = examples[exampleLanguage].code; $("#pasteLanguage").value = exampleLanguage; };
 for (const id of ["code","pasteLanguage","project"]) $("#"+id).addEventListener("input", changed);
 function addFiles(entries) {
   changed();
@@ -136,7 +198,7 @@ zone.ondrop = async event => {
     if (!files.length) $("#error").textContent = "No files were found in this drop.";
   } catch { if (token === revision) { $("#status").textContent=""; $("#error").textContent="Could not read that folder. Use Choose folder to try again."; } }
 };
-async function prepareScan() {
+async function prepareScan(signal) {
   if (route === "paste") {
     const code = $("#code").value;
     if (!code.trim()) throw Error("Paste some Python or Java source first.");
@@ -153,6 +215,7 @@ async function prepareScan() {
     throw Error("Select up to 500 source files with a combined size of 2 MB or less.");
   const files = [];
   for (const [name,file] of supported) {
+    signal.throwIfAborted();
     try {
       const code = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
       files.push({name,code});
@@ -166,12 +229,14 @@ $("#scanForm").onsubmit = async event => {
   $("#error").textContent = "";
   if (hosted && !$("#consent").checked) { $("#error").textContent="Please confirm before sending source to the hosted server."; return; }
   const token = revision;
+  const scan = new AbortController();
+  controller = scan;
   busy=true; updateRunButton(); $("#status").textContent="Reading source files…";
   try {
-    const {files,skipped} = await prepareScan();
+    const {files,skipped} = await prepareScan(scan.signal);
     if (token !== revision) return;
     $("#status").textContent="Analyzing "+fmt(files.length)+" file(s)…";
-    const response = await fetch("/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:$("#project").value.trim() || "My code project",files})});
+    const response = await fetch("/analyze",{signal:scan.signal, method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:$("#project").value.trim() || "My code project",files})});
     let d;
     try { d = await response.json(); } catch { throw Error("The analysis server did not return a report. Check that CodeGuard is running."); }
     if (!response.ok) throw Error(d.error || "Analysis failed.");
@@ -189,17 +254,21 @@ $("#scanForm").onsubmit = async event => {
       if (!byLine.has(a.line)) byLine.set(a.line,[]);
       byLine.get(a.line).push(i);
     }
-    viewer=null; showReport(); $("#status").textContent="Analysis complete.";
+    explorerQuery=""; viewer=null; showReport(); $("#reportTitle").focus({preventScroll:true}); $("#status").textContent="Analysis complete.";
     $("#dash").scrollIntoView({block:"start"});
   } catch (error) {
     if (token===revision) { $("#status").textContent=""; $("#error").textContent=error instanceof TypeError ? "Could not reach CodeGuard. Start the local server or reconnect to the hosted app." : error.message; }
-  } finally { busy=false; updateRunButton(); }
+  } finally { if (controller===scan) {controller=null;busy=false;updateRunButton();} }
 };
 
 function tag(value) { return '<span class="tag '+escapeHTML(value)+'">'+escapeHTML(severityLabels[value])+'</span>'; }
 function showReport() {
   const d=report, s=d.summary;
-  $("#dash").hidden=false; $("#reportTitle").textContent=d.project;
+  setReportVisible(true);
+  $("#reportTitle").textContent=d.project;
+  const date = d.completed_at ? new Date(d.completed_at) : null;
+  const time = date && !Number.isNaN(date.valueOf()) ? date.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})+" · " : "";
+  $("#reportMeta").textContent=time+fmt(s.duration_ms)+" ms · "+(d.cloud_mode?"Hosted scan":"Local scan");
   $("#stats").innerHTML=[[s.files,"Files analysed"],[s.nonblank_lines,"Nonblank lines"],[s.functions,"Functions / methods"],[s.classes,"Classes"],[s.findings,"Static findings"],[d.history_data.risk==null?"—":d.history_data.risk+" / 100","Heuristic review index"]].map(([n,label])=>'<div class="stat"><b>'+(typeof n==="number"?fmt(n):n)+'</b><span>'+label+'</span></div>').join("");
   const actionLabels={high:"Fix or verify first",medium:"Review next",improvement:"Optional improvements"};
   const priorities = Object.entries(actionLabels).flatMap(([level,label])=>{
@@ -211,13 +280,18 @@ function showReport() {
   const clean=d.files.filter(f=>!f.alerts.length).length;
   $("#scanSummary").innerHTML='<strong>Scan summary</strong><p>'+fmt(s.submitted)+' selected · '+fmt(s.files)+' analysed · '+fmt(s.skipped)+' skipped · '+fmt(s.physical_lines)+' total lines · '+fmt(s.duration_ms)+' ms server time</p><p>Python '+fmt(s.python_files)+' · Java '+fmt(s.java_files)+' · '+fmt(clean)+' file(s) with no matching static checks. '+fmt(s.potential_defects)+' potential defects · '+fmt(s.improvement_suggestions)+' improvement suggestions.</p>'+(priorities?'<ul>'+priorities+'</ul>':'<p>No selected rules matched. Use your project tests to check runtime behaviour.</p>')+(s.skipped?'<details><summary>Skipped files and reasons</summary><ul class="details-list">'+d.skipped.map(x=>'<li>'+escapeHTML(x.name)+' · '+escapeHTML(x.reason)+'</li>').join("")+'</ul></details>':'');
   CodeGuardResults.renderResultsHome(d);
-  openGroup("Hotspots");
+  openGroup("Overview");
 }
 function openGroup(name) {
   group=name; page=0; query=""; filter=""; minimum=0; sort="priority";
   if (name!=="Details") setExpanded(false);
-  $("#tabs").innerHTML=sections.map(s=>'<button type="button" aria-pressed="'+String(s===group)+'" data-group="'+s+'">'+s+'</button>').join("");
-  drawPanel();
+  if (!$("#tabs").childElementCount) {
+    $("#tabs").innerHTML=sections.map(s=>'<button type="button" aria-controls="'+(s==="Overview"?"resultOverview":"resultPanel")+'" data-group="'+s+'">'+s+'</button>').join("");
+  }
+  $("#tabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.group===group)));
+  $("#resultOverview").hidden = name!=="Overview";
+  $("#resultPanel").hidden = name==="Overview";
+  if (name!=="Overview") drawPanel();
 }
 function pager(total, size, current, key) {
   const pages=Math.ceil(total/size);
@@ -279,6 +353,7 @@ function highlight(text, language) {
   return html+escapeHTML(text.slice(end));
 }
 function selectFile(name, line=1, issue=null, fn=null) {
+  if(!name.toLowerCase().includes(explorerQuery.toLowerCase())) explorerQuery="";
   const file=report.files.find(f=>f.name===name);
   if (!file) return;
   viewer={file,line,issue,fn,offset:Math.floor((Math.max(line,1)-1)/sourceSize)};
@@ -289,11 +364,15 @@ function selectIssue(index) {
   if (!a) return;
   selectFile(a.file,a.line,index);
   const active=$("#source .selected");
-  if(active) $("#source").scrollTop=Math.max(0,active.offsetTop-45);
+  if(active) {
+    $("#source").scrollTop=Math.max(0,active.offsetTop-45);
+    $("#source").focus({preventScroll:true});
+  }
 }
 function fileTree() {
   const root={dirs:new Map(),files:[]};
   for (const [index,file] of report.files.entries()) {
+    if (!file.name.toLowerCase().includes(explorerQuery.toLowerCase())) continue;
     const parts=file.name.split("/"); let branch=root;
     for(const part of parts.slice(0,-1)){
       if(!branch.dirs.has(part))branch.dirs.set(part,{dirs:new Map(),files:[]});
@@ -304,20 +383,34 @@ function fileTree() {
   function tree(node,prefix="") {
     return [...node.dirs].sort(([a],[b])=>a.localeCompare(b)).map(([name,child])=>{
       const path=prefix+name+"/";
-      return '<details '+(viewer.file.name.startsWith(path)?'open':'')+'><summary>'+escapeHTML(name)+'</summary>'+tree(child,path)+'</details>';
-    }).join("")+node.files.sort(([a],[b])=>a.localeCompare(b)).map(([name,i])=>'<button data-tree="'+i+'" title="'+escapeHTML(report.files[i].name)+'" aria-current="'+(viewer.file===report.files[i])+'">'+escapeHTML(name)+'</button>').join("");
+      return '<details '+((explorerQuery||viewer.file.name.startsWith(path))?'open':'')+'><summary>'+escapeHTML(name)+'</summary>'+tree(child,path)+'</details>';
+    }).join("")+node.files.sort(([a],[b])=>a.localeCompare(b)).map(([name,i])=>'<button data-tree="'+i+'" title="'+escapeHTML(report.files[i].name)+'" aria-current="'+(viewer.file===report.files[i])+'">'+sourceIcon(report.files[i].language==="Python"?"py":"java")+'<span>'+escapeHTML(name)+'</span></button>').join("");
   }
-  return tree(root);
+  return tree(root) || '<p class="tree-empty">No matching files.</p>';
 }
 function snippet(text, language, line) {
   return text.split("\n").map((s,i)=>'<span class="ln">'+(line+i)+'</span> '+highlight(s,language)).join("\n");
 }
+function comparison(a,language) {
+  const original='<div><small>Original · line '+a.line+'</small><pre class="removed">'+snippet(a.original,language,a.line)+'</pre></div>';
+  const improved=a.replacement?'<div><small>Suggested edit</small><pre class="added">'+snippet(a.replacement,language,a.line)+'</pre><button data-copy="fix">Copy suggested edit</button></div>':'';
+  return '<section class="comparison-block"><h3>'+uiIcon("code")+' '+(a.replacement?"Suggested code change":"Original code")+
+    '</h3><div class="compare">'+original+improved+'</div></section>';
+}
 function showExplanation(a,language) {
   const numbers=sourceIndex.get(a.file)?.get(a.line)||[];
   const same=numbers.length>1?'<div class="tools">'+numbers.map(i=>'<button data-issue="'+i+'" aria-pressed="'+(report.findings[i]===a)+'">'+escapeHTML(report.findings[i].title)+'</button>').join("")+'</div>':"";
-  const original='<div><small>Original · line '+a.line+'</small><pre class="removed">'+snippet(a.original,language,a.line)+'</pre></div>';
-  const improved=a.replacement?'<div><small>Suggested edit</small><pre class="added">'+snippet(a.replacement,language,a.line)+'</pre><button data-copy="fix">Copy suggested edit</button></div>':'';
-  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.scope||a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+'</p><p>'+escapeHTML(a.message)+'</p><div class="compare">'+original+improved+'</div>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
+  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.scope||a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+(a.column?', column '+a.column:'')+'</p><p>'+escapeHTML(a.message)+'</p>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
+}
+function sourceMarkup(text, language, location) {
+  if (!location?.column || !location.end_column) return highlight(text,language);
+  // Python reports Unicode character positions. A JS string can use two units per character.
+  const chars=Array.from(text);
+  const from=location.column-1, to=location.end_column-1;
+  if (from<0 || to<=from || to>chars.length) return highlight(text,language);
+  return highlight(chars.slice(0,from).join(""),language)+
+    '<mark class="expression">'+highlight(chars.slice(from,to).join(""),language)+'</mark>'+
+    highlight(chars.slice(to).join(""),language);
 }
 function drawViewer() {
   if (!report.files.length) { $("#resultPanel").innerHTML="<h2>Source details</h2><p>No files were analysed. See the skipped files in the summary.</p>"; return; }
@@ -332,7 +425,7 @@ function drawViewer() {
     const a=hits.length?report.findings[hits[0]]:inRange?current:null;
     const target=hits.length?hits[0]:issue;
     const note=a?a.title:practices.get(line);
-    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+highlight(s,file.language)+'</span></div>';
+    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+sourceMarkup(s,file.language,current?.line===line?current:null)+'</span></div>';
   }).join("");
   const factors=fn?'<div class="issue-detail"><h3>'+escapeHTML(fn.name)+'() · lines '+fn.line+'–'+fn.end_line+'</h3>'+Object.entries(fn.factors).map(([k,n])=>progressRow(k,n,30)).join("")+'<p>Heuristic review index '+fn.risk+'/100.</p>'+(file.language==="Python"?'<p>Experimental rankings · BugsInPy '+(fn.bugs_inpy_ml_score==null?'unavailable':fn.bugs_inpy_ml_score+'/100')+' · QuixBugs '+(fn.experimental_ml==null?'unavailable':fn.experimental_ml+'/100 near line '+fn.ml_line)+'. These scores rank candidates and are uncalibrated.</p>':'')+'</div>':"";
   const fileIssues=[...indices.values()].flat().sort((a,b)=>report.findings[a].line-report.findings[b].line||a-b);
@@ -348,16 +441,48 @@ function drawViewer() {
     (topIssue?'Start with <button data-issue="'+top+'">'+escapeHTML(topIssue.title)+' · line '+topIssue.line+'</button>.':'No selected static rule matched this file.')+'</p></details>';
   const details=issue!==null?showExplanation(report.findings[issue],file.language):'';
   const good=file.practices?.length?'<p><span class="tag good">Observed practice</span> '+escapeHTML(file.practices[0].title)+' · line '+file.practices[0].line+'</p>':'';
-  $("#resultPanel").innerHTML='<div class="explorer"><aside class="tree" aria-label="Source files">'+fileTree()+'</aside><div class="viewer">'+title+fileSummary+tools+'<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+'</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+details+factors+good+'</div></div>';
+  const explorer = '<aside class="file-pane"><h3>'+uiIcon("folder")+' Explorer <small>'+fmt(report.files.length)+'</small></h3>'+
+    '<label class="tree-search">'+uiIcon("search")+'<input type="search" id="treeSearch" aria-label="Find a source file" placeholder="Find a file" value="'+escapeHTML(explorerQuery)+'"></label>'+
+    '<div class="tree" id="sourceTree">'+fileTree()+'</div></aside>';
+  const editor = '<section class="viewer" aria-label="Original source">'+title+tools+
+    '<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+
+    '</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+fileSummary+'</section>';
+  const empty = topIssue ? '<p>Select a marked line or open the first finding for this file.</p><button data-issue="'+top+'">'+escapeHTML(topIssue.title)+' · line '+topIssue.line+'</button>' :
+    '<p>No static findings in this file. Its source and structural measurements are available for review.</p>';
+  const inspector = '<aside class="inspector" aria-label="Finding explanation"><h3>'+uiIcon("inspect")+
+    ' Inspector</h3>'+(details||factors||empty)+good+'</aside>';
+  $("#resultPanel").innerHTML='<div class="explorer">'+explorer+editor+inspector+(current?comparison(current,file.language):'')+'</div>';
+  $("#treeSearch").oninput = event => {
+    explorerQuery=event.target.value;
+    $("#sourceTree").innerHTML=fileTree();
+  };
   CodeGuardResults.paintPractices(file);
 }
+const focusDialog = document.createElement("dialog");
+focusDialog.className = "focus-dialog";
+focusDialog.setAttribute("aria-label","Expanded source review");
+document.body.append(focusDialog);
+const panelSlot = document.createComment("source review");
+$("#resultPanel").before(panelSlot);
 function setExpanded(value) {
+  if (expanded===value) return;
   expanded=value;
   const el=$("#resultPanel");
   el.classList.toggle("expanded",value);
-  if($("#expand"))$("#expand").textContent=value?"Close expanded view":"Expand viewer";
+  if (value) {
+    focusDialog.append(el);
+    focusDialog.showModal();
+  } else {
+    focusDialog.close();
+    panelSlot.after(el);
+  }
+  const button=$("#expand");
+  if (button) {
+    button.textContent=value?"Close expanded view":"Expand viewer";
+    button.focus({preventScroll:true});
+  }
 }
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&expanded){setExpanded(false);$("#expand")?.focus();}});
+focusDialog.addEventListener("cancel",event=>{event.preventDefault();setExpanded(false);});
 async function copyText(which) {
   const value=which==="fix"?report.findings[viewer.issue]?.replacement:sourceTexts.get(viewer.file.name)??viewer.file.source_lines.join("\n");
   if(typeof value!=="string") return;
@@ -378,18 +503,19 @@ document.addEventListener("click", event=>{
   else if(b.id==="expand"){setExpanded(!expanded);b.focus();}
 });
 function reportCSV(d) {
-  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100","Kind","When it matters","Expected benefit","Priority"];
+  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100","Kind","When it matters","Expected benefit","Priority","Column (1-based)","End column (exclusive)"];
   const rows=[header];
   function row(type, fields) {
     const r=Array(header.length).fill("");r[0]=type;r[1]=d.project;
     for(const [index,value] of Object.entries(fields)) r[index]=value??"";
     rows.push(r);
   }
+  if(d.completed_at) row("Summary",{9:"Completed (UTC)",14:d.completed_at});
   for(const key of ["submitted","files","skipped","physical_lines","nonblank_lines","functions","classes","findings","python_files","java_files","duration_ms"])row("Summary",{9:key,14:d.summary[key]});
   for(const [k,n] of Object.entries(d.summary.severity))row("Summary",{9:k,14:n});
   for(const f of d.files){row("File",{2:f.name,6:f.risk,7:f.level,8:f.language,9:"Static findings",14:f.alerts.length});for(const p of f.practices||[])row("Observed practice",{2:f.name,4:p.line,9:p.title});}
   for(const f of d.functions)row("Function",{2:f.file,3:f.name,4:f.line,5:f.end_line,6:f.risk,7:f.level,14:f.findings.length,15:f.complexity,16:f.nesting,17:f.bugs_inpy_ml_score,18:f.experimental_ml});
-  for(const a of d.findings)row("Finding",{2:a.file,3:a.scope||a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation,19:a.kind,20:a.condition,21:a.benefit,22:({high:"Verify first",medium:"Review next",improvement:"Optional improvement"})[a.display_severity]});
+  for(const a of d.findings)row("Finding",{2:a.file,3:a.scope||a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation,19:a.kind,20:a.condition,21:a.benefit,22:({high:"Verify first",medium:"Review next",improvement:"Optional improvement"})[a.display_severity],23:a.column,24:a.end_column});
   for(const item of d.skipped)row("Skipped",{2:item.name,9:item.reason});
   function quote(value) {
     const str=String(value);

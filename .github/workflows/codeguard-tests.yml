@@ -8,6 +8,8 @@ on:
       - '*.css'
       - 'requirements-cloud.txt'
       - 'tests/**'
+      - 'dataset/benchmarks/evaluate_jm1_groups.py'
+      - 'dataset/jm1.csv'
       - '.github/workflows/codeguard-tests.yml'
   workflow_dispatch:
 permissions:
@@ -29,6 +31,7 @@ jobs:
       - name: Exercise the web interface in Chrome
         env:
           CODEGUARD_CLOUD: '1'
+          CODEGUARD_SCREENSHOTS: ${{ runner.temp }}/codeguard-ui
         run: |
           python website.py &
           server_pid=$!
@@ -38,6 +41,12 @@ jobs:
             sleep 1
           done
           NODE_PATH="$RUNNER_TEMP/codeguard-browser/node_modules" node tests/browser.cjs
+      - name: Save interface screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeguard-interface
+          path: ${{ runner.temp }}/codeguard-ui
+          retention-days: 14
       - name: Verify optional Python model inference
         run: |
           python -m pip install -r requirements-cloud.txt
@@ -47,3 +56,5 @@ jobs:
           assert fn['experimental_ml'] is not None, 'QuixBugs line model unavailable'
           assert fn['bugs_inpy_ml_score'] is not None, 'BugsInPy function model unavailable'
           PY
+      - name: Evaluate JM1 with distinct metric profiles held out
+        run: python dataset/benchmarks/evaluate_jm1_groups.py

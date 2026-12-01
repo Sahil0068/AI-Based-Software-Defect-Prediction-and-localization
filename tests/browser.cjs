@@ -22,6 +22,11 @@ async function main() {
     assert.equal((await response).status(),200);
     await page.locator("#dash").waitFor({state:"visible"});
   }
+  async function capture(name) {
+    if (!process.env.CODEGUARD_SCREENSHOTS) return;
+    await fs.mkdir(process.env.CODEGUARD_SCREENSHOTS,{recursive:true});
+    await page.screenshot({path:path.join(process.env.CODEGUARD_SCREENSHOTS,name+".png"),animations:"disabled"});
+  }
   async function fits(label,width) {
     const actual=await page.evaluate(()=>document.documentElement.scrollWidth);
     assert.ok(actual<=width+1,label+" overflows at "+width+" by "+(actual-width)+" px");
@@ -41,10 +46,18 @@ async function main() {
       }
     }
     await page.setViewportSize({width:1366,height:768});await page.goto(origin+"/#home");
+    await capture("01-home");
+    await page.locator('[data-sample="java"]').click();
+    assert.match(await page.locator("#sampleCode").innerText(),/class Booking/);
+    await page.locator('[data-sample="py"]').click();
     await page.locator("#trySample").click();
+    await page.getByRole("link",{name:"Skip to content"}).focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(()=>location.hash),"#paste");
     await page.locator("#go").click();
     await page.getByRole("alert").filter({hasText:"confirm"}).waitFor();
     await scan();
+    await capture("02-scan-overview");
     await tab("Functions");await page.locator("[data-func]").first().click();
     await page.getByText(/Experimental rankings/).waitFor();
     await tab("Findings");await page.locator("#list [data-issue]").first().click();
@@ -53,20 +66,35 @@ async function main() {
     assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/users=None/);
     await page.getByRole("button",{name:"Copy source",exact:true}).click();
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await page.locator("#code").inputValue());
+    await capture("03-source-review");
+    const boxes=await Promise.all([".file-pane",".viewer",".inspector"].map(s=>page.locator(s).boundingBox()));
+    assert.ok(boxes[0].x < boxes[1].x && boxes[1].x < boxes[2].x && Math.abs(boxes[0].y-boxes[2].y)<2,"desktop three-pane editor");
+    await page.locator("#treeSearch").fill("missing");
+    await page.getByText("No matching files.").waitFor();
+    await page.locator("#treeSearch").fill("");
+    await tab("Overview");
     await page.locator("#severityKeys button[data-level=medium]").click();
     assert.match(await page.locator("#overviewSelection").innerText(),/medium/);
     await page.locator("#overviewSelection").click();
     await page.locator("#categoryBars button").first().click();
     await page.locator("#resultFileRows button").first().click();
     await page.locator("#source .selected").waitFor();
+    await tab("Overview");
     await page.locator("#overviewSelection").click();
+    await tab("Details");
     await page.locator("#expand").click();await page.locator(".expanded").waitFor();
+    for(let i=0;i<8;i++)await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(()=>!!document.activeElement.closest("dialog[open]")),"focus remains inside expanded viewer");
     await page.keyboard.press("Escape");assert.equal(await page.locator(".expanded").count(),0);
+    await page.locator("#editScan").click();
+    await page.locator("#returnReport").click();
+    await page.locator("#editScan").click();
     await page.locator("#pasteLanguage").selectOption("java");
     await page.locator("#code").fill('class Demo {\n public void run(String s) {\n if (s == "ready") {\n }\n }\n}');
     await scan();await tab("Findings");await page.locator("#list [data-issue]").click();
     assert.match(await page.locator(".compare .added").innerText(),/\.equals\(s\)/);
     await page.goto(origin+"/#folder");
+    await capture("04-upload");
     const project=path.join(temporary,"project");
     await fs.mkdir(path.join(project,"nested"),{recursive:true});
     await fs.writeFile(path.join(project,"nested","example.py"),"x = 1 / 0\n".repeat(130));
@@ -100,13 +128,33 @@ async function main() {
     assert.ok(csv.includes("Unsupported file type"));
     for(const [width,height] of sizes){
       await page.setViewportSize({width,height});
-      for(const name of ["Hotspots","Code health","Refactoring targets","Architecture","Functions","Findings","Risk Drift","Details"]){
+      for(const name of ["Overview","Hotspots","Code health","Refactoring targets","Architecture","Functions","Findings","Risk Drift","Details"]){
         await tab(name);await fits(name,width);
       }
     }
+    await page.locator("#editScan").click();
     await page.locator("#clear").click();assert.equal(await page.locator(".selection-row").count(),0);
-    assert.deepEqual(errors,[]);
-    console.log("Passed six routes, eight results views, eight viewport sizes, consent, paste, uploads, source navigation and CSV.");
+    await page.goto(origin+"/#paste");
+    await page.locator("#code").fill("result = 1 / 0");
+    let release, entered;
+    const waiting=new Promise(ok=>entered=ok);
+    const hold=new Promise(ok=>release=ok);
+    await page.route("**/analyze",async route=>{entered();await hold;await route.abort().catch(()=>{});});
+    await page.locator("#consent").check(); await page.locator("#go").click(); await waiting;
+    await page.locator("#cancelScan").click(); release();
+    assert.ok(await page.locator("#go").isEnabled());
+    assert.match(await page.locator("#status").innerText(),/Stopped waiting/);
+    await page.unroute("**/analyze");
+    await page.route("**/analyze",r=>r.fulfill({status:200,contentType:"text/html",body:"Server unavailable"}));
+    await page.locator("#go").click();
+    await page.getByRole("alert").filter({hasText:"did not return a report"}).waitFor();
+    await page.unroute("**/analyze");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.setViewportSize({width:320,height:640});
+    await page.goto(origin+"/#home"); await fits("narrow/zoom reflow",320);
+    await capture("05-mobile");
+    assert.deepEqual(errors.filter(e=>!e.includes("ERR_ABORTED")),[]);
+    console.log("Passed six routes, nine results views, eight viewport sizes plus 320px reflow, consent, paste, uploads, source navigation and CSV.");
   } finally {await browser.close();await fs.rm(temporary,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

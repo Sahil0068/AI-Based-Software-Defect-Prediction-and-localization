@@ -108,6 +108,14 @@ class Checks(ast.NodeVisitor):
         self.lines = lines
         self.items = []
 
+    def located(self, rule, node):
+        item = finding(rule, node.lineno)
+        if self.lines and node.lineno == node.end_lineno:
+            raw = self.lines[node.lineno-1].encode("utf-8")
+            item["column"] = len(raw[:node.col_offset].decode("utf-8")) + 1
+            item["end_column"] = len(raw[:node.end_col_offset].decode("utf-8")) + 1
+        return item
+
     def visit_FunctionDef(self, node):
         if node is not self.root:
             return
@@ -117,7 +125,7 @@ class Checks(ast.NodeVisitor):
         for arg, default in pairs + list(zip(args.kwonlyargs, args.kw_defaults)):
             if not isinstance(default, (ast.List, ast.Set, ast.Dict)):
                 continue
-            item = finding("mutable", default.lineno)
+            item = self.located("mutable", default)
             # Offer a direct edit only for an ordinary, one-line, unannotated signature.
             if (self.lines and node.lineno == default.lineno and not arg.annotation
                     and node.body[0].lineno > node.lineno and ast.get_docstring(node) is None):
@@ -143,7 +151,7 @@ class Checks(ast.NodeVisitor):
 
     def visit_Call(self, node):
         if isinstance(node.func, ast.Name) and node.func.id in {"eval", "exec"}:
-            self.items.append(finding("dynamic", node.lineno))
+            self.items.append(self.located("dynamic", node.func))
         self.generic_visit(node)
 
     def visit_Compare(self, node):
@@ -153,12 +161,24 @@ class Checks(ast.NodeVisitor):
             if not any(isinstance(n, ast.Constant) and n.value is None for n in (left, right)):
                 continue
             item = finding("none", left.end_lineno)
-            if self.lines and left.end_lineno == right.lineno and len(node.ops) == 1:
-                raw = self.lines[left.end_lineno - 1].encode()
-                middle = raw[left.end_col_offset:right.col_offset]
-                if middle.strip() in (b"==", b"!="):
-                    operator = b" is " if isinstance(op, ast.Eq) else b" is not "
-                    item["replacement"] = (raw[:left.end_col_offset] + operator + raw[right.col_offset:]).decode()
+            if self.lines:
+                operator = "==" if isinstance(op, ast.Eq) else "!="
+                # Between the two AST operands, only grouping, whitespace, comments
+                # and the comparison operator can occur. Ignore comment contents.
+                for line_number in range(left.end_lineno, right.lineno+1):
+                    raw = self.lines[line_number-1].encode("utf-8")
+                    start = left.end_col_offset if line_number == left.end_lineno else 0
+                    end = right.col_offset if line_number == right.lineno else len(raw)
+                    gap = raw[start:end].split(b"#", 1)[0]
+                    offset = gap.find(operator.encode())
+                    if offset < 0:
+                        continue
+                    column = len(raw[:start+offset].decode("utf-8")) + 1
+                    item.update(line=line_number, column=column, end_column=column+2)
+                    if left.end_lineno == right.lineno and len(node.ops) == 1 and gap.strip() == operator.encode():
+                        edit = b" is " if operator == "==" else b" is not "
+                        item["replacement"] = (raw[:start] + edit + raw[end:]).decode("utf-8")
+                    break
             self.items.append(item)
         self.generic_visit(node)
 
@@ -168,7 +188,7 @@ class Checks(ast.NodeVisitor):
         if (not string_format and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
                 and isinstance(node.right, ast.Constant) and type(node.right.value) in (int, float)
                 and node.right.value == 0):
-            self.items.append(finding("zero", node.right.lineno))
+            self.items.append(self.located("zero", node.right))
         self.generic_visit(node)
 
     def visit_While(self, node):
