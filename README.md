@@ -1,5 +1,14 @@
 \# AI-Based Software Defect Prediction
 
+## Python and Java source scanning
+
+The CodeGuard website scans `.py` and `.java` files in a selected folder, or one pasted file. Python uses AST-based checks, a QuixBugs line-localization experiment, and a separate experimental function-ranking model trained on BugsInPy bug-fix locations. Java uses lightweight source-pattern and brace-structure checks; it does not compile Java or use a Java-trained model. Treat all scores as review priorities, not probabilities or proof of defects.
+## Offline demo
+
+For a no-internet presentation, double-click `Start_CodeGuard_Offline.bat`. It starts the local server and opens CodeGuard in your browser. Keep the separate server window open until the demo ends. See [`OFFLINE_DEMO_GUIDE.md`](OFFLINE_DEMO_GUIDE.md) for the preparation checklist and backup plan.
+
+For a phone app link that works while your laptop is off, see [CLOUD_AND_PHONE_APP.md](CLOUD_AND_PHONE_APP.md). Hosted scans send code to the cloud server for analysis; submitted source is not saved.
+
 
 
 This project uses the JM1 software metrics dataset to predict whether a software module may contain defects and to rank test modules by estimated defect risk.
@@ -43,6 +52,18 @@ A trial using a 0.30 prediction threshold found 73% of the defective modules in 
 \- `dataset/jm1.csv` — dataset
 
 \- `check\_data.py` — training and ranking script
+
+## Broader Python benchmark inventory
+
+The project includes `dataset/benchmarks/bugsinpy_inventory.csv`, a snapshot of the official BugsInPy metadata index with 501 bug records across 17 Python projects. Source: [BugsInPy](https://github.com/soarsmu/BugsInPy).
+
+An initial BugsInPy pilot sampled up to five bug IDs from each project (82 bug cases). Among 93 changed-file cases where a patch location mapped to a function, CodeGuard's transparent function-priority heuristic ranked a changed function in the Top-1 for 32.3%, Top-3 for 54.8%, and Top-5 for 62.4%. These are localization results against fix-associated line locations, not proof of root cause and not results from the QuixBugs ML model.
+
+A full function-level dataset was prepared from the available BugsInPy records. It contains 34,871 function candidates from 562 changed-file cases across 17 projects; 1,190 functions overlap an old-side patch location. The source code is fetched for analysis and is not stored in the CSV; a hashed token matrix and numeric feature table are saved for repeatable training.
+
+The Python model uses five-fold GroupKFold evaluation with complete projects held out. Average precision was 5.75%, compared with a 3.41% positive-label rate. Top-1 / Top-3 / Top-5 localization was 17.4% / 34.7% / 45.9%; the transparent heuristic reached 22.2% / 41.5% / 52.9% on the same cases. This is evidence of some learned signal, but the ML model did not beat the heuristic for Top-K localization and remains experimental. Labels are fix-associated locations, not verified root causes. JM1 remains a separate historical C-module experiment; there is still no Java-trained model.
+
+Rebuild with `python dataset/benchmarks/build_bugsinpy_function_dataset.py` and train/evaluate with `python dataset/benchmarks/train_bugsinpy_function_model.py`. Generated artifacts include `bugsinpy_function_dataset.csv`, `bugsinpy_function_text_features.npz`, `bugsinpy_function_model.joblib`, `bugsinpy_ml_report.json`, and `bugsinpy_ml_predictions.csv` under `dataset/benchmarks/`. The BugsInPy repository currently has no repository license file; review the terms of each underlying project before redistributing source or derived artifacts. Do not bundle raw BugsInPy source files.
 
 \- `module\_risk\_ranking.csv` — test modules ranked by predicted risk
 
@@ -233,4 +254,5 @@ I compared a text-only line classifier with one that also used simple code-struc
 
 
 Adding code features improved Top-1 and Top-3, but lowered Top-5. The results are mixed. The dataset contains only 34 defective-line examples, so this is an early experiment and the model is not reliable enough for real code review.
+
 

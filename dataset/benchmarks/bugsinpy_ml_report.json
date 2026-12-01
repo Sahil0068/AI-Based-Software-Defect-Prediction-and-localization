@@ -1,0 +1,123 @@
+{
+  "benchmark": "BugsInPy",
+  "task": "Rank Python functions containing bug-fix patch locations",
+  "label_definition": "Function overlaps an old-side changed line in a bug fix patch; this is a proxy, not a verified root cause.",
+  "dataset_rows": 34871,
+  "positive_function_rows": 1190,
+  "negative_function_rows": 33681,
+  "positive_fraction": 0.0341,
+  "projects": 17,
+  "changed_file_cases": 562,
+  "data_preparation": {
+    "benchmark": "BugsInPy",
+    "inventory_bug_records_attempted": 501,
+    "projects": 17,
+    "function_candidates": 34871,
+    "patch_associated_functions": 1190,
+    "changed_file_cases": 562,
+    "skipped": {
+      "no patch line mapped to function": 49,
+      "file source/analysis unavailable: RuntimeError": 36
+    },
+    "raw_source_saved": false
+  },
+  "split": "5-fold GroupKFold; each test fold holds out complete projects",
+  "feature_types": [
+    "numeric structure metrics",
+    "hashed code unigrams and bigrams"
+  ],
+  "classification_at_threshold_0_5": {
+    "precision": 0.0621,
+    "recall": 0.1605,
+    "f1": 0.0896,
+    "average_precision": 0.0575,
+    "random_average_precision_reference": 0.0341,
+    "note": "Uncalibrated ranking score, not defect probability."
+  },
+  "localization_top_k": {
+    "BugsInPy_ML": {
+      "top_1": {
+        "hits": 98,
+        "cases": 562,
+        "rate": 0.1744
+      },
+      "top_3": {
+        "hits": 195,
+        "cases": 562,
+        "rate": 0.347
+      },
+      "top_5": {
+        "hits": 258,
+        "cases": 562,
+        "rate": 0.4591
+      }
+    },
+    "transparent_heuristic": {
+      "top_1": {
+        "hits": 125,
+        "cases": 562,
+        "rate": 0.2224
+      },
+      "top_3": {
+        "hits": 233,
+        "cases": 562,
+        "rate": 0.4146
+      },
+      "top_5": {
+        "hits": 297,
+        "cases": 562,
+        "rate": 0.5285
+      }
+    }
+  },
+  "folds": [
+    {
+      "fold": 1,
+      "held_out_projects": [
+        "pandas"
+      ],
+      "test_functions": 13881
+    },
+    {
+      "fold": 2,
+      "held_out_projects": [
+        "youtube-dl"
+      ],
+      "test_functions": 5493
+    },
+    {
+      "fold": 3,
+      "held_out_projects": [
+        "fastapi",
+        "matplotlib",
+        "sanic",
+        "scrapy"
+      ],
+      "test_functions": 5145
+    },
+    {
+      "fold": 4,
+      "held_out_projects": [
+        "cookiecutter",
+        "keras",
+        "thefuck",
+        "tornado",
+        "tqdm"
+      ],
+      "test_functions": 5171
+    },
+    {
+      "fold": 5,
+      "held_out_projects": [
+        "PySnooper",
+        "ansible",
+        "black",
+        "httpie",
+        "luigi",
+        "spacy"
+      ],
+      "test_functions": 5181
+    }
+  ],
+  "license_note": "BugsInPy repository metadata has no repository license file; review underlying project terms before redistributing source or artifacts."
+}

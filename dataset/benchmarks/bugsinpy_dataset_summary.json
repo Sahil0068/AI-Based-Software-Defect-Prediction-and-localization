@@ -1,0 +1,13 @@
+{
+  "benchmark": "BugsInPy",
+  "inventory_bug_records_attempted": 501,
+  "projects": 17,
+  "function_candidates": 34871,
+  "patch_associated_functions": 1190,
+  "changed_file_cases": 562,
+  "skipped": {
+    "no patch line mapped to function": 49,
+    "file source/analysis unavailable: RuntimeError": 36
+  },
+  "raw_source_saved": false
+}

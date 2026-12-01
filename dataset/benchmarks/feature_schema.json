@@ -1,0 +1,16 @@
+{
+  "features": [
+    "nonblank_lines",
+    "complexity",
+    "nesting",
+    "parameter_count",
+    "finding_count",
+    "branch_count",
+    "loop_count",
+    "call_count",
+    "return_count",
+    "operator_count",
+    "avg_line_length",
+    "comment_ratio"
+  ]
+}

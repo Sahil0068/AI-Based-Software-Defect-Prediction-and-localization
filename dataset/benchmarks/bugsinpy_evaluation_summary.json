@@ -1,0 +1,19 @@
+{
+  "benchmark": "BugsInPy",
+  "method": "CodeGuard transparent AST heuristic; no machine-learning training",
+  "label_definition": "Functions containing old-side lines changed by the fix patch",
+  "label_warning": "A fix-associated line may not be the original root cause.",
+  "inventory_total_records": 501,
+  "bug_cases_processed": 82,
+  "sampling_method": "Up to 5 bug cases sampled across each project's ID range.",
+  "projects_seen": 17,
+  "python_files_with_patch_locations": 105,
+  "eligible_file_cases_with_changed_function": 93,
+  "top_1": 0.3226,
+  "top_3": 0.5484,
+  "top_5": 0.6237,
+  "skipped": {
+    "no changed line inside a function": 12,
+    "source unavailable: RuntimeError": 2
+  }
+}

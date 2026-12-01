@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: codeguard-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-cloud.txt
+    startCommand: python website.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: CODEGUARD_CLOUD
+        value: "1"
+
