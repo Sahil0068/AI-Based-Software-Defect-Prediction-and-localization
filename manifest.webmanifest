@@ -1,7 +1,7 @@
 {
   "name": "CodeGuard Local Code Review",
   "short_name": "CodeGuard",
-  "description": "Local Python code review priorities and findings",
+  "description": "Python and Java source review, line-level findings and experimental Python model rankings",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0a1120",

@@ -1,0 +1,400 @@
+"use strict";
+
+const $ = selector => document.querySelector(selector);
+const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
+  "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+})[ch]);
+const fmt = number => Number(number).toLocaleString();
+const bytes = n => n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KiB";
+const sourceType = name => /\.py$/i.test(name) ? "Python" : /\.java$/i.test(name) ? "Java" : "";
+const hosted = document.documentElement.dataset.scanMode !== "local";
+const pages = ["home", "projectOverview", "benchmarkEvidence", "projectRoadmap", "folder", "paste"];
+const sections = ["Hotspots", "Code health", "Refactoring targets", "Architecture", "Functions", "Findings", "Risk Drift", "Details"];
+const severityLabels = {high:"High", medium:"Medium", improvement:"Improvement"};
+const pageSize = 40, sourceSize = 120;
+const selected = new Map(), lineCounts = new WeakMap();
+let route, selectionLimit = pageSize, duplicateCount = 0, revision = 0, busy = false;
+let report = null, sourceTexts = new Map(), group, page = 0, query = "", filter = "", sort = "priority", minimum = 0;
+let viewer = null, expanded = false, installEvent, lastScanRoute;
+const sourceIndex = new Map();
+const sample = 'def register_user(name, users=[]):\n    if name == None:\n        return None\n    users.append({"name": name, "active": True})\n    return users\n';
+
+function routePage() {
+  const next = location.hash.slice(1);
+  const previous = route;
+  route = pages.includes(next) ? next : "home";
+  const workflow = ["folder","paste"].includes(route);
+  document.querySelectorAll("main > .page").forEach(el => el.hidden = el.id !== (workflow ? "workflowPage" : route));
+  document.querySelectorAll(".top nav a").forEach(a => {
+    if (a.hash === "#" + route) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  $("#folderPane").hidden = route !== "folder";
+  $("#pastePane").hidden = route !== "paste";
+  $("#workflowTitle").textContent = route === "paste" ? "Review a pasted file" : "Scan files or a folder";
+  $("#dash").hidden = !workflow || !report || lastScanRoute !== route;
+  if (route !== previous) {
+    revision++;
+    $("#error").textContent = $("#status").textContent = "";
+    $("#consent").checked = false;
+    setExpanded(false);
+    if (previous) { $("#main").focus({preventScroll:true}); window.scrollTo(0,0); }
+  }
+  updateRunButton();
+}
+function updateRunButton() {
+  $("#go").disabled = busy;
+  $("#go").textContent = busy ? "Analyzing…" : route === "paste" ? "Analyze file" : "Analyze selection";
+}
+function changed() {
+  revision++;
+  $("#dash").hidden = true;
+  report = null;
+  sourceIndex.clear();
+  sourceTexts.clear();
+  $("#consent").checked = false;
+  $("#status").textContent = $("#error").textContent = "";
+}
+$("#modeLabel").textContent = hosted ? "Hosted analysis" : "Local analysis";
+$("#formNote").textContent = hosted ? "The hosted server receives selected source for this scan. History is disabled." : "Source stays on this computer. Local history stores summary metrics.";
+$("#consentLabel").hidden = !hosted;
+window.addEventListener("hashchange", routePage);
+$("#trySample").onclick = () => { changed(); $("#code").value = sample; $("#pasteLanguage").value = "py"; };
+for (const id of ["code","pasteLanguage","project"]) $("#"+id).addEventListener("input", changed);
+function addFiles(entries) {
+  changed();
+  for (const {file,path} of entries) {
+    if (selected.has(path)) duplicateCount++;
+    else selected.set(path, file);
+  }
+  drawSelection();
+}
+function drawSelection() {
+  const entries = [...selected];
+  const supported = entries.filter(([path]) => sourceType(path));
+  $("#dropStatus").textContent = entries.length ? fmt(entries.length) + " selected · " + fmt(supported.length) + " supported · " + bytes(supported.reduce((n,[,f]) => n+f.size,0)) + (duplicateCount ? " · "+duplicateCount+" duplicate selection(s) ignored" : "") : "";
+  $("#clear").hidden = !entries.length;
+  $("#moreFiles").hidden = entries.length <= selectionLimit;
+  $("#selectedFiles").innerHTML = entries.slice(0,selectionLimit).map(([path,f],i) => {
+    const type = sourceType(path);
+    return '<div class="selection-row"><span title="'+escapeHTML(path)+'"><span class="file-icon">'+sourceIcon(type==="Python"?"py":type==="Java"?"java":"other")+'</span> <span class="tag">'+(type || "Skipped")+'</span> '+escapeHTML(path)+'</span><small>'+bytes(f.size)+' · '+(type ? '<button type="button" data-meta="'+i+'">File details</button>' : 'Unsupported type')+'</small><button type="button" aria-label="Remove '+escapeHTML(path)+'" data-remove="'+i+'">Remove</button></div>';
+  }).join("");
+}
+$("#selectedFiles").onclick = async event => {
+  const btn = event.target.closest("button");
+  if (!btn) return;
+  const [path,file] = [...selected][Number(btn.dataset.remove ?? btn.dataset.meta)] || [];
+  if (!file) return;
+  if (btn.hasAttribute("data-remove")) { changed(); selected.delete(path); drawSelection(); return; }
+  if (file.size > 2000000) { btn.textContent = "Over the scan limit"; return; }
+  try {
+    if (!lineCounts.has(file)) lineCounts.set(file, file.text().then(text => text ? text.split(/\r\n?|\n/).length - Number(/(?:\r\n?|\n)$/.test(text)) : 0));
+    btn.textContent = fmt(await lineCounts.get(file))+" lines · "+new Date(file.lastModified).toLocaleDateString();
+    btn.title = path+" · "+sourceType(path)+" · "+bytes(file.size);
+  } catch { btn.textContent = "Could not read metadata"; }
+};
+$("#moreFiles").onclick = () => { selectionLimit += pageSize; drawSelection(); };
+$("#clear").onclick = () => { changed(); selected.clear(); selectionLimit=pageSize; duplicateCount=0; drawSelection(); };
+for (const [button,input] of [["chooseFiles","files"],["chooseFolder","folder"]]) {
+  $("#"+button).onclick = () => $("#"+input).click();
+  $("#"+input).onchange = event => {
+    addFiles(Array.from(event.target.files, file => ({file,path:file.webkitRelativePath || file.name})));
+    event.target.value = "";
+  };
+}
+async function readEntry(entry, prefix, output) {
+  const path = prefix + entry.name;
+  if (entry.isFile) {
+    const file = await new Promise((ok,fail) => entry.file(ok,fail));
+    output.push({path,file});
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    while (true) {
+      const batch = await new Promise((ok,fail) => reader.readEntries(ok,fail));
+      if (!batch.length) return;
+      for (const child of batch) await readEntry(child, path+"/", output);
+    }
+  }
+}
+const zone = $("#dropZone");
+zone.ondragover = event => { event.preventDefault(); zone.classList.add("dragover"); };
+zone.ondragleave = event => { if (!zone.contains(event.relatedTarget)) zone.classList.remove("dragover"); };
+zone.ondrop = async event => {
+  event.preventDefault(); zone.classList.remove("dragover");
+  const token = ++revision;
+  const transfer = event.dataTransfer;
+  const entries = Array.from(transfer.items || [], item => item.webkitGetAsEntry?.()).filter(Boolean);
+  const files = Array.from(transfer.files, file => ({path:file.webkitRelativePath || file.name,file}));
+  try {
+    if (entries.length) {
+      files.length = 0;
+      $("#status").textContent = "Reading folder names…";
+      for (const entry of entries) await readEntry(entry,"",files);
+    }
+    if (token !== revision) return;
+    addFiles(files);
+    if (!files.length) $("#error").textContent = "No files were found in this drop.";
+  } catch { if (token === revision) { $("#status").textContent=""; $("#error").textContent="Could not read that folder. Use Choose folder to try again."; } }
+};
+async function prepareScan() {
+  if (route === "paste") {
+    const code = $("#code").value;
+    if (!code.trim()) throw Error("Paste some Python or Java source first.");
+    if (new Blob([code]).size > 2000000) throw Error("Pasted source exceeds 2 MB.");
+    return {files:[{name:"pasted_code."+$("#pasteLanguage").value, code}], skipped:[]};
+  }
+  const supported = [], skipped = [];
+  for (const [name,file] of selected) {
+    if (sourceType(name)) supported.push([name,file]);
+    else skipped.push({name,reason:"Unsupported file type"});
+  }
+  if (!supported.length) throw Error("Select at least one Python (.py) or Java (.java) file.");
+  if (supported.length > 500 || supported.reduce((sum,[,f])=>sum+f.size,0)>2000000)
+    throw Error("Select up to 500 source files with a combined size of 2 MB or less.");
+  const files = [];
+  for (const [name,file] of supported) {
+    try {
+      const code = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await file.arrayBuffer());
+      files.push({name,code});
+    } catch { skipped.push({name,reason:"Could not read as UTF-8 text"}); }
+  }
+  if (!files.length) throw Error("The selected source files could not be read as UTF-8 text.");
+  return {files,skipped};
+}
+$("#scanForm").onsubmit = async event => {
+  event.preventDefault(); if (busy) return;
+  $("#error").textContent = "";
+  if (hosted && !$("#consent").checked) { $("#error").textContent="Please confirm before sending source to the hosted server."; return; }
+  const token = revision;
+  busy=true; updateRunButton(); $("#status").textContent="Reading source files…";
+  try {
+    const {files,skipped} = await prepareScan();
+    if (token !== revision) return;
+    $("#status").textContent="Analyzing "+fmt(files.length)+" file(s)…";
+    const response = await fetch("/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({project:$("#project").value.trim() || "My code project",files})});
+    let d;
+    try { d = await response.json(); } catch { throw Error("The analysis server did not return a report. Check that CodeGuard is running."); }
+    if (!response.ok) throw Error(d.error || "Analysis failed.");
+    if (token !== revision) return;
+    d.skipped = [...skipped,...d.skipped];
+    d.summary.submitted += skipped.length;
+    d.summary.skipped = d.skipped.length;
+    d.summary.uploaded_files=d.summary.submitted; d.summary.skipped_files=d.skipped.length;
+    report=d; lastScanRoute=route;
+    sourceTexts=new Map(files.map(f=>[f.name,f.code]));
+    sourceIndex.clear();
+    for (const [i,a] of d.findings.entries()) {
+      if (!sourceIndex.has(a.file)) sourceIndex.set(a.file,new Map());
+      const byLine=sourceIndex.get(a.file);
+      if (!byLine.has(a.line)) byLine.set(a.line,[]);
+      byLine.get(a.line).push(i);
+    }
+    viewer=null; showReport(); $("#status").textContent="Analysis complete.";
+    $("#dash").scrollIntoView({block:"start"});
+  } catch (error) {
+    if (token===revision) { $("#status").textContent=""; $("#error").textContent=error instanceof TypeError ? "Could not reach CodeGuard. Start the local server or reconnect to the hosted app." : error.message; }
+  } finally { busy=false; updateRunButton(); }
+};
+
+function tag(value) { return '<span class="tag '+escapeHTML(value)+'">'+escapeHTML(severityLabels[value])+'</span>'; }
+function showReport() {
+  const d=report, s=d.summary;
+  $("#dash").hidden=false; $("#reportTitle").textContent=d.project;
+  $("#stats").innerHTML=[[s.files,"Files analysed"],[s.nonblank_lines,"Nonblank lines"],[s.functions,"Functions / methods"],[s.classes,"Classes"],[s.findings,"Static findings"],[d.history_data.risk==null?"—":d.history_data.risk+" / 100","Heuristic review index"]].map(([n,label])=>'<div class="stat"><b>'+(typeof n==="number"?fmt(n):n)+'</b><span>'+label+'</span></div>').join("");
+  const actionLabels={high:"Fix or verify first",medium:"Review next",improvement:"Optional improvements"};
+  const priorities = Object.entries(actionLabels).flatMap(([level,label])=>{
+    const items=d.findings.filter(a=>a.display_severity===level);
+    if (!items.length) return [];
+    const first=items[0];
+    return ['<li><strong>'+label+'</strong> · '+fmt(items.length)+' · <button data-issue="'+d.findings.indexOf(first)+'">'+escapeHTML(first.title)+' · '+escapeHTML(first.file)+':'+first.line+'</button></li>'];
+  }).join("");
+  const clean=d.files.filter(f=>!f.alerts.length).length;
+  $("#scanSummary").innerHTML='<strong>Scan summary</strong><p>'+fmt(s.submitted)+' selected · '+fmt(s.files)+' analysed · '+fmt(s.skipped)+' skipped · '+fmt(s.physical_lines)+' total lines · '+fmt(s.duration_ms)+' ms server time</p><p>Python '+fmt(s.python_files)+' · Java '+fmt(s.java_files)+' · '+fmt(clean)+' file(s) with no matching static checks. '+fmt(s.potential_defects)+' potential defects · '+fmt(s.improvement_suggestions)+' improvement suggestions.</p>'+(priorities?'<ul>'+priorities+'</ul>':'<p>No selected rules matched. Use your project tests to check runtime behaviour.</p>')+(s.skipped?'<details><summary>Skipped files and reasons</summary><ul class="details-list">'+d.skipped.map(x=>'<li>'+escapeHTML(x.name)+' · '+escapeHTML(x.reason)+'</li>').join("")+'</ul></details>':'');
+  CodeGuardResults.renderResultsHome(d);
+  openGroup("Hotspots");
+}
+function openGroup(name) {
+  group=name; page=0; query=""; filter=""; minimum=0; sort="priority";
+  if (name!=="Details") setExpanded(false);
+  $("#tabs").innerHTML=sections.map(s=>'<button type="button" aria-pressed="'+String(s===group)+'" data-group="'+s+'">'+s+'</button>').join("");
+  drawPanel();
+}
+function pager(total, size, current, key) {
+  const pages=Math.ceil(total/size);
+  if (pages<=1) return "";
+  return '<div class="pager"><button data-'+key+'="-1" '+(!current?'disabled':'')+'>Previous</button><span>Page '+(current+1)+' of '+fmt(pages)+'</span><button data-'+key+'="1" '+(current>=pages-1?'disabled':'')+'>Next</button></div>';
+}
+function progressRow(label,value,max) {
+  return '<div class="bar-row"><span>'+escapeHTML(label)+'</span><progress aria-label="'+escapeHTML(label)+'" value="'+Number(value)+'" max="'+Math.max(1,max)+'"></progress><strong>'+fmt(value)+'</strong></div>';
+}
+function drawPanel() {
+  const panel=$("#resultPanel");
+  panel.innerHTML='<h2>'+group+'</h2>';
+  if (group==="Details") { drawViewer(); return; }
+  if (group==="Code health") {
+    const files=report.files;
+    const bands=[["Lower · under 30",files.filter(f=>f.risk<30).length],["Moderate · 30 to 59",files.filter(f=>f.risk>=30&&f.risk<60).length],["Higher · 60 or more",files.filter(f=>f.risk>=60).length]];
+    panel.insertAdjacentHTML("beforeend",'<h3>File review priorities</h3>'+bands.map(([l,n])=>progressRow(l,n,files.length)).join("")+'<h3>Static findings by severity</h3>'+Object.entries(report.summary.severity).map(([k,n])=>progressRow(severityLabels[k],n,report.summary.findings)).join("")+'<h3>Language distribution</h3>'+Object.entries(report.summary.languages).map(([k,n])=>progressRow(k,n,files.length)).join(""));
+    return;
+  }
+  if (group==="Risk Drift") {
+    const h=report.history_data;
+    panel.insertAdjacentHTML("beforeend",report.cloud_mode?'<p>History is disabled for hosted scans.</p>':'<p>'+ (h.delta===null?'First recorded scan for this project.':'Review index change since the previous scan: '+(h.delta>0?'+':'')+h.delta+' points.')+'</p>'+h.history.map(r=>progressRow(r.at+' UTC',r.risk,100)).join("")+h.changed.map(c=>'<p>'+escapeHTML(c.name)+' · '+c.delta+' points</p>').join(""));
+    return;
+  }
+  let filters='<label>Search<input id="search" type="search" placeholder="Filename, function or finding"></label>';
+  if(group==="Findings") filters+='<label>Severity<select id="level"><option value="">All severities</option>'+Object.entries(severityLabels).map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join("")+'</select></label>';
+  if(group==="Hotspots") filters+='<label>Minimum review index<input id="minimum" type="number" min="0" max="100" value="0"></label>';
+  filters+='<label>Sort<select id="sort"><option value="priority">Review priority</option><option value="name">File and line</option></select></label>';
+  panel.insertAdjacentHTML("beforeend",'<div class="tools">'+filters+'</div><div id="list"></div>');
+  $("#search").oninput=e=>{query=e.target.value.toLowerCase();page=0;drawList();};
+  $("#sort").onchange=e=>{sort=e.target.value;page=0;drawList();};
+  if ($("#level")) $("#level").onchange=e=>{filter=e.target.value;page=0;drawList();};
+  if ($("#minimum")) $("#minimum").oninput=e=>{minimum=Number(e.target.value);page=0;drawList();};
+  drawList();
+}
+function drawList() {
+  const list=$("#list"), findings=group==="Findings", funcs=group==="Functions"||group==="Refactoring targets";
+  const items=findings?report.findings:funcs?(group==="Functions"?report.functions:report.priority):report.files;
+  const rows=items.map((item,i)=>({item,i})).filter(({item})=>[item.file,item.name,item.title,item.category,item.function].filter(Boolean).join(" ").toLowerCase().includes(query)&&(!filter||item.display_severity===filter)&&item.risk>=minimum);
+  if(sort==="name")rows.sort((a,b)=>(a.item.file||a.item.name).localeCompare(b.item.file||b.item.name)||(a.item.line||0)-(b.item.line||0));
+  const body=rows.slice(page*pageSize,(page+1)*pageSize).map(({item:x,i})=>{
+    if(findings) return '<button class="issue-card" data-issue="'+i+'">'+tag(x.display_severity)+' <strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.file)+' · line '+x.line+' · '+escapeHTML(x.function||"File scope")+' · '+escapeHTML(x.category)+'</small></button>';
+    if(funcs) return '<button class="rowbtn" data-func="'+i+'"><strong>'+escapeHTML(x.name)+'()</strong> '+x.risk+'/100<small>'+escapeHTML(x.file)+' · lines '+x.line+'–'+x.end_line+' · complexity '+x.complexity+' · nesting '+x.nesting+'</small></button>';
+    const info=group==="Architecture"?x.classes_count+' classes · '+x.functions_count+' functions / methods · Imports: '+(x.imports.join(", ")||"none"):x.alerts.length+' findings · '+fmt(x.loc)+' nonblank lines';
+    return '<button class="rowbtn" data-file="'+i+'"><strong>'+escapeHTML(x.name)+'</strong> '+x.risk+'/100<small>'+escapeHTML(x.language+' · '+info)+'</small></button>';
+  }).join("");
+  list.innerHTML='<p>'+fmt(rows.length)+' matching '+(findings?'findings':funcs?'functions / methods':'files')+'</p>'+(body||'<p>No matches for this view.</p>')+pager(rows.length,pageSize,page,"page");
+}
+
+function highlight(text, language) {
+  const pattern=language==="Python"
+    ? /(#.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(def|class|return|if|else|elif|for|in|while|try|except|with|import|from|None|True|False|is|not|and|or|raise|async|await|pass)\b|\b(\d+(?:\.\d+)?)\b/g
+    : /(\/\/.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(class|interface|public|private|protected|void|static|final|return|if|else|for|while|try|catch|throw|throws|new|import|package|null|int|boolean|true|false)\b|\b(\d+(?:\.\d+)?)\b/g;
+  let html="", end=0;
+  for(const match of text.matchAll(pattern)){
+    html+=escapeHTML(text.slice(end,match.index))+'<span class="'+(match[1]?'comment':match[2]?'str':match[3]?'kw':'number')+'">'+escapeHTML(match[0])+'</span>';
+    end=match.index+match[0].length;
+  }
+  return html+escapeHTML(text.slice(end));
+}
+function selectFile(name, line=1, issue=null, fn=null) {
+  const file=report.files.find(f=>f.name===name);
+  if (!file) return;
+  viewer={file,line,issue,fn,offset:Math.floor((Math.max(line,1)-1)/sourceSize)};
+  if(group==="Details") drawViewer(); else openGroup("Details");
+}
+function selectIssue(index) {
+  const a=report.findings[index];
+  if (!a) return;
+  selectFile(a.file,a.line,index);
+  const active=$("#source .selected");
+  if(active) $("#source").scrollTop=Math.max(0,active.offsetTop-45);
+}
+function fileTree() {
+  const root={dirs:new Map(),files:[]};
+  for (const [index,file] of report.files.entries()) {
+    const parts=file.name.split("/"); let branch=root;
+    for(const part of parts.slice(0,-1)){
+      if(!branch.dirs.has(part))branch.dirs.set(part,{dirs:new Map(),files:[]});
+      branch=branch.dirs.get(part);
+    }
+    branch.files.push([parts.at(-1),index]);
+  }
+  function tree(node,prefix="") {
+    return [...node.dirs].sort(([a],[b])=>a.localeCompare(b)).map(([name,child])=>{
+      const path=prefix+name+"/";
+      return '<details '+(viewer.file.name.startsWith(path)?'open':'')+'><summary>'+escapeHTML(name)+'</summary>'+tree(child,path)+'</details>';
+    }).join("")+node.files.sort(([a],[b])=>a.localeCompare(b)).map(([name,i])=>'<button data-tree="'+i+'" title="'+escapeHTML(report.files[i].name)+'" aria-current="'+(viewer.file===report.files[i])+'">'+escapeHTML(name)+'</button>').join("");
+  }
+  return tree(root);
+}
+function snippet(text, language, line) {
+  return text.split("\n").map((s,i)=>'<span class="ln">'+(line+i)+'</span> '+highlight(s,language)).join("\n");
+}
+function showExplanation(a,language) {
+  const numbers=sourceIndex.get(a.file)?.get(a.line)||[];
+  const same=numbers.length>1?'<div class="tools">'+numbers.map(i=>'<button data-issue="'+i+'" aria-pressed="'+(report.findings[i]===a)+'">'+escapeHTML(report.findings[i].title)+'</button>').join("")+'</div>':"";
+  const original='<div><small>Original · line '+a.line+'</small><pre class="removed">'+snippet(a.original,language,a.line)+'</pre></div>';
+  const improved=a.replacement?'<div><small>Suggested edit</small><pre class="added">'+snippet(a.replacement,language,a.line)+'</pre><button data-copy="fix">Copy suggested edit</button></div>':'';
+  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+'</p><p>'+escapeHTML(a.message)+'</p><div class="compare">'+original+improved+'</div>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
+}
+function drawViewer() {
+  if (!report.files.length) { $("#resultPanel").innerHTML="<h2>Source details</h2><p>No files were analysed. See the skipped files in the summary.</p>"; return; }
+  if (!viewer) viewer={file:report.files[0],line:1,issue:null,fn:null,offset:0};
+  const {file,issue,fn,offset}=viewer;
+  const indices=sourceIndex.get(file.name)||new Map(), practices=new Map((file.practices||[]).map(p=>[p.line,p.title]));
+  const first=offset*sourceSize+1;
+  const lines=file.source_lines.slice(first-1,first-1+sourceSize).map((s,i)=>{
+    const line=first+i, hits=indices.get(line)||[], a=hits.length?report.findings[hits[0]]:null;
+    const note=a?a.title:practices.get(line);
+    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+hits[0]+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+highlight(s,file.language)+'</span></div>';
+  }).join("");
+  const factors=fn?'<div class="issue-detail"><h3>'+escapeHTML(fn.name)+'() · lines '+fn.line+'–'+fn.end_line+'</h3>'+Object.entries(fn.factors).map(([k,n])=>progressRow(k,n,30)).join("")+'<p>Heuristic review index '+fn.risk+'/100.</p>'+(file.language==="Python"?'<p>Experimental rankings · BugsInPy '+(fn.bugs_inpy_ml_score==null?'unavailable':fn.bugs_inpy_ml_score+'/100')+' · QuixBugs '+(fn.experimental_ml==null?'unavailable':fn.experimental_ml+'/100 near line '+fn.ml_line)+'. These scores rank candidates and are uncalibrated.</p>':'')+'</div>':"";
+  const fileIssues=[...indices.values()].flat().sort((a,b)=>report.findings[a].line-report.findings[b].line||a-b);
+  const pos=fileIssues.indexOf(issue);
+  const previous=pos>0?fileIssues[pos-1]:null, next=pos<fileIssues.length-1?fileIssues[pos+1]:null;
+  const title='<div class="row-head"><div><h2 class="path">'+escapeHTML(file.name)+'</h2><small>'+file.language+' · '+fmt(file.loc)+' nonblank lines · '+file.alerts.length+' static findings · review index '+file.risk+'/100</small></div></div>';
+  const tools='<div class="tools"><button data-copy="source">Copy source</button><button id="expand">'+(expanded?'Close expanded view':'Expand viewer')+'</button><button '+(previous==null?'disabled':'data-issue="'+previous+'"')+'>Previous issue</button><button '+(next==null?'disabled':'data-issue="'+next+'"')+'>Next issue</button><small>'+(pos>=0?(pos+1)+' / '+fileIssues.length:'')+'</small></div>';
+  const details=issue!==null?showExplanation(report.findings[issue],file.language):'';
+  const good=file.practices?.length?'<p><span class="tag good">Observed practice</span> '+escapeHTML(file.practices[0].title)+' · line '+file.practices[0].line+'</p>':'';
+  $("#resultPanel").innerHTML='<div class="explorer"><aside class="tree" aria-label="Source files">'+fileTree()+'</aside><div class="viewer">'+title+tools+'<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+'</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+details+factors+good+'</div></div>';
+  CodeGuardResults.paintPractices(file);
+}
+function setExpanded(value) {
+  expanded=value;
+  const el=$("#resultPanel");
+  el.classList.toggle("expanded",value);
+  if($("#expand"))$("#expand").textContent=value?"Close expanded view":"Expand viewer";
+}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&expanded){setExpanded(false);$("#expand")?.focus();}});
+async function copyText(which) {
+  const value=which==="fix"?report.findings[viewer.issue]?.replacement:sourceTexts.get(viewer.file.name)??viewer.file.source_lines.join("\n");
+  if(typeof value!=="string") return;
+  try { await navigator.clipboard.writeText(value); $("#copyStatus").textContent=which==="fix"?"Suggested edit copied.":"Source copied."; }
+  catch { $("#copyStatus").textContent="Clipboard access was unavailable. Select and copy the text manually."; }
+}
+document.addEventListener("click", event=>{
+  const b=event.target.closest("button");
+  if(!b||!report) return;
+  const d=b.dataset;
+  if(d.group)openGroup(d.group);
+  else if(d.issue!==undefined)selectIssue(Number(d.issue));
+  else if(d.file!==undefined||d.tree!==undefined)selectFile(report.files[Number(d.file??d.tree)].name);
+  else if(d.func!==undefined){const fn=(group==="Refactoring targets"?report.priority:report.functions)[Number(d.func)];selectFile(fn.file,fn.line,null,fn);const box=$("#source");if(box)box.scrollTop=(fn.line-1-viewer.offset*sourceSize)*(box.firstElementChild?.getBoundingClientRect().height||0);}
+  else if(d.page){page+=Number(d.page);drawList();}
+  else if(d.sourcepage){viewer.offset+=Number(d.sourcepage);drawViewer();}
+  else if(d.copy)copyText(d.copy);
+  else if(b.id==="expand"){setExpanded(!expanded);b.focus();}
+});
+function reportCSV(d) {
+  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100"];
+  const rows=[header];
+  function row(type, fields) {
+    const r=Array(header.length).fill("");r[0]=type;r[1]=d.project;
+    for(const [index,value] of Object.entries(fields)) r[index]=value??"";
+    rows.push(r);
+  }
+  for(const key of ["submitted","files","skipped","physical_lines","nonblank_lines","functions","classes","findings","python_files","java_files","duration_ms"])row("Summary",{9:key,14:d.summary[key]});
+  for(const [k,n] of Object.entries(d.summary.severity))row("Summary",{9:k,14:n});
+  for(const f of d.files){row("File",{2:f.name,6:f.risk,7:f.level,8:f.language,9:"Static findings",14:f.alerts.length});for(const p of f.practices||[])row("Observed practice",{2:f.name,4:p.line,9:p.title});}
+  for(const f of d.functions)row("Function",{2:f.file,3:f.name,4:f.line,5:f.end_line,6:f.risk,7:f.level,14:f.findings.length,15:f.complexity,16:f.nesting,17:f.bugs_inpy_ml_score,18:f.experimental_ml});
+  for(const a of d.findings)row("Finding",{2:a.file,3:a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation});
+  for(const item of d.skipped)row("Skipped",{2:item.name,9:item.reason});
+  function quote(value) {
+    const str=String(value);
+    const safe=typeof value==="string"&&/^(?:[\t\r\n]|\s*[=+@-])/.test(str)?"'"+str:str;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  }
+  return "\uFEFF"+rows.map(r=>r.map(quote).join(",")).join("\r\n");
+}
+$("#downloadReport").onclick=()=>{
+  if(!report)return;
+  const url=URL.createObjectURL(new Blob([reportCSV(report)],{type:"text/csv;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download=(report.project.replace(/[^\w.-]+/g,"_")||"codeguard")+"_report.csv";
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvent=e;$("#installApp").hidden=false;});
+$("#installApp").onclick=async()=>{if(installEvent){await installEvent.prompt();await installEvent.userChoice;installEvent=null;$("#installApp").hidden=true;}};
+if("serviceWorker" in navigator && location.protocol!=="file:")navigator.serviceWorker.register("/service-worker.js").catch(()=>{});
+routePage();

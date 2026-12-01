@@ -1,0 +1,98 @@
+/* Run with Playwright and Chrome installed, against a hosted-mode test server. */
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+async function main() {
+  const browser = await chromium.launch({channel:"chrome", headless:true});
+  const page = await browser.newPage({viewport:{width:1366,height:768}});
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => { if(message.type()==="error") errors.push(message.text()); });
+  const origin = process.env.CODEGUARD_TEST_URL || "http://127.0.0.1:8000";
+  const sizes = [[1280,720],[1366,768],[1440,900],[1536,864],[1920,1080],[2560,1440],[768,1024],[390,844]];
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(),"codeguard-test-"));
+  const tab = text => page.locator("#tabs").getByRole("button",{name:text,exact:true}).click();
+  async function scan() {
+    await page.locator("#consent").check();
+    const response=page.waitForResponse(r=>r.url()===origin+"/analyze"&&r.request().method()==="POST");
+    await page.locator("#go").click();
+    assert.equal((await response).status(),200);
+    await page.locator("#dash").waitFor({state:"visible"});
+  }
+  async function fits(label,width) {
+    const actual=await page.evaluate(()=>document.documentElement.scrollWidth);
+    assert.ok(actual<=width+1,label+" overflows at "+width+" by "+(actual-width)+" px");
+  }
+  try {
+    await page.goto(origin);
+    for(const [width,height] of sizes) {
+      await page.setViewportSize({width,height});
+      for(const route of ["home","projectOverview","benchmarkEvidence","projectRoadmap","folder","paste"]) {
+        await page.goto(origin+"/#"+route);
+        await page.locator(["folder","paste"].includes(route)?"#workflowPage":"#"+route).waitFor({state:"visible"});
+        await fits(route,width);
+        if(width>=1280&&route==="projectOverview"){
+          assert.equal(await page.locator(".team article").evaluateAll(els=>new Set(els.map(e=>e.offsetTop)).size),1);
+        }
+      }
+    }
+    await page.setViewportSize({width:1366,height:768});await page.goto(origin+"/#home");
+    await page.locator("#trySample").click();
+    await page.locator("#go").click();
+    await page.getByRole("alert").filter({hasText:"confirm"}).waitFor();
+    await scan();
+    await tab("Functions");await page.locator("[data-func]").first().click();
+    await page.getByText(/Experimental rankings/).waitFor();
+    await tab("Findings");await page.locator("#list [data-issue]").first().click();
+    await page.locator(".compare .added").waitFor();
+    await page.locator("#expand").click();await page.locator(".expanded").waitFor();
+    await page.keyboard.press("Escape");assert.equal(await page.locator(".expanded").count(),0);
+    await page.locator("#pasteLanguage").selectOption("java");
+    await page.locator("#code").fill('class Demo {\n public void run(String s) {\n if (s == "ready") {\n }\n }\n}');
+    await scan();await tab("Findings");await page.locator("#list [data-issue]").click();
+    assert.match(await page.locator(".compare .added").innerText(),/\.equals\(s\)/);
+    await page.goto(origin+"/#folder");
+    const project=path.join(temporary,"project");
+    await fs.mkdir(path.join(project,"nested"),{recursive:true});
+    await fs.writeFile(path.join(project,"nested","example.py"),"x = 1 / 0\n".repeat(130));
+    await fs.writeFile(path.join(project,"empty.py"),"");
+    await fs.writeFile(path.join(project,"notes.txt"),"Unsupported");
+    await page.locator("#folder").setInputFiles(project);
+    await page.locator("[data-meta]").first().click();
+    await page.getByRole("button",{name:/\d+ lines/}).first().waitFor();
+    await page.locator("#files").setInputFiles({name:"Extra.java",mimeType:"text/plain",buffer:Buffer.from("class Extra {}")});
+    await page.locator("#dropZone").evaluate(zone=>{
+      const dt=new DataTransfer();dt.items.add(new File(["pass"],"drop.py"));
+      zone.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));
+    });
+    await page.getByRole("button",{name:"Remove drop.py",exact:true}).click();
+    await scan();assert.match(await page.locator("#scanSummary").innerText(),/4 selected · 3 analysed · 1 skipped/);
+    await tab("Findings");await page.locator("#search").fill("example.py");
+    await page.locator('button[data-page="1"]').click();await page.locator("#list [data-issue]").first().click();
+    assert.equal(await page.locator("#source .selected .ln").innerText(),"41");
+    await page.getByRole("button",{name:"Next issue",exact:true}).click();
+    assert.equal(await page.locator("#source .selected .ln").innerText(),"42");
+    await page.getByRole("button",{name:"Previous issue",exact:true}).click();
+    await page.locator('button[data-sourcepage="1"]').click();
+    assert.equal(await page.locator("#source .line").first().locator(".ln").innerText(),"121");
+    await tab("Hotspots");await page.locator("#search").fill("empty.py");await page.locator("[data-file]").click();
+    await page.getByText("Empty file · 0 source lines").waitFor();
+    const download=page.waitForEvent("download");await page.locator("#downloadReport").click();
+    const csvFile=await (await download).path(),csv=await fs.readFile(csvFile,"utf8");
+    assert.equal(csv.split('\r\n').filter(x=>x.startsWith('"Finding",')).length,130);
+    assert.ok(csv.includes("Unsupported file type"));
+    for(const [width,height] of sizes){
+      await page.setViewportSize({width,height});
+      for(const name of ["Hotspots","Code health","Refactoring targets","Architecture","Functions","Findings","Risk Drift","Details"]){
+        await tab(name);await fits(name,width);
+      }
+    }
+    await page.locator("#clear").click();assert.equal(await page.locator(".selection-row").count(),0);
+    assert.deepEqual(errors,[]);
+    console.log("Passed six routes, eight results views, eight viewport sizes, consent, paste, uploads, source navigation and CSV.");
+  } finally {await browser.close();await fs.rm(temporary,{recursive:true,force:true});}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

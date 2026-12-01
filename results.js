@@ -1,5 +1,6 @@
+function sourceIcon(ext){if(ext==='py')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#3776ab" d="M22 4C12 4 12 8 12 14v5h14v3H8c-5 0-7 4-7 9s2 9 7 9h6v-7c0-5 3-8 8-8h13c3 0 5-2 5-5v-6c0-6-4-10-10-10zm-4 6a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6"/><path fill="#ffd343" d="M26 44c10 0 10-4 10-10v-5H22v-3h18c5 0 7-4 7-9s-2-9-7-9h-6v7c0 5-3 8-8 8H13c-3 0-5 2-5 5v6c0 6 4 10 10 10zm4-6a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6"/></svg>`;if(ext==='java')return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="none" stroke="#f89820" stroke-width="2.5" stroke-linecap="round" d="M25 5c6 5-7 7 1 12M32 7c5 4-5 6 1 9"/><path fill="#5382a1" d="M12 21h25l-2.5 17a4 4 0 0 1-4 3H18a4 4 0 0 1-4-3z"/><path fill="#f89820" d="M37 24h3a4 4 0 0 1 0 8h-5v-3h4a2 2 0 0 0 0-4h-2zM10 43h29v2H10z"/><path fill="#dceaf2" d="M16 24h17l-1.5 11h-14z" opacity=".8"/></svg>`;return `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#8da6bd" d="M12 4h16l10 10v28H12z"/><path fill="#dce8f5" d="M28 4v11h10z"/><path fill="#193047" d="M18 23h14v2H18zm0 6h14v2H18zm0 6h10v2H18z"/></svg>`}
 /* Result overview and navigation share the current scan and its source viewer. */
-const severityColors = {critical:'#ef5968', high:'#ff905a', medium:'#f1c04d', low:'#50c396'};
+const severityColors = {high:'#ffa1a8', medium:'#ffb273', low:'#f4d779'};
 let overviewFilter = null;
 
 function issueCount(n) { return n + (n === 1 ? ' issue' : ' issues'); }
@@ -24,7 +25,7 @@ function renderResultCharts(scan) {
     for (const item of findings) categories.set(item.category,(categories.get(item.category)||0)+1);
     const ordered = [...categories].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
     $('#categoryBars').innerHTML = ordered.map(([category,count]) =>
-        '<button type="button" data-category="'+esc(category)+'"><span>'+esc(category)+'</span><b>'+count+'</b><i><em style="width:'+100*count/ordered[0][1]+'%"></em></i></button>'
+        '<button type="button" data-category="'+escapeHTML(category)+'"><span>'+escapeHTML(category)+'</span><b>'+count+'</b><i><em style="width:'+100*count/ordered[0][1]+'%"></em></i></button>'
     ).join('') || '<p class="muted">No findings to group by category.</p>';
     for (const button of document.querySelectorAll('#severityKeys button,#categoryBars button')) {
         button.onclick = () => {
@@ -41,8 +42,8 @@ function renderResultFiles() {
     const kind = $('#resultFileKind').value;
     const matches = item => (!overviewFilter || item[overviewFilter.key] === overviewFilter.value) &&
         (kind === 'all' || item.kind === kind);
-    const ranked = data.files.map(file => {
-        const issues = data.findings.filter(item => item.file === file.name);
+    const ranked = report.files.map(file => {
+        const issues = [...(sourceIndex.get(file.name)?.values() || [])].flat().map(i => report.findings[i]);
         return {file,issues,visible:issues.filter(matches)};
     }).filter(({file,issues,visible}) => file.name.toLowerCase().includes(query) &&
         (kind === 'clear' ? !issues.length && !overviewFilter : visible.length || kind === 'all' && !overviewFilter));
@@ -51,23 +52,16 @@ function renderResultFiles() {
     ranked.sort((a,b)=>rank(a.visible)-rank(b.visible)||b.visible.length-a.visible.length||a.file.name.localeCompare(b.file.name));
     $('#resultFileRows').innerHTML = ranked.map(({file,issues,visible},idx) => {
         const severity = order[rank(visible)];
-        return '<button type="button" data-result-row="'+idx+'"><span class="row-language">'+sourceIcon(file.language==='Java'?'java':'py')+'</span><span class="result-file-name"><strong>'+esc(file.name.split('/').pop())+'</strong><small>'+esc(file.name)+' · '+esc(file.language)+' · '+issueCount(issues.length)+'</small></span><span class="file-severity" style="color:'+(severityColors[severity]||'#a7b8c9')+'">'+(severity||'No findings')+'</span><span aria-hidden="true">›</span></button>';
+        return '<button type="button" data-result-row="'+idx+'"><span class="row-language">'+sourceIcon(file.language==='Java'?'java':'py')+'</span><span class="result-file-name"><strong>'+escapeHTML(file.name.split('/').pop())+'</strong><small>'+escapeHTML(file.name)+' · '+escapeHTML(file.language)+' · '+issueCount(issues.length)+'</small></span><span class="file-severity" style="color:'+(severityColors[severity]||'#a7b8c9')+'">'+(severity||'No findings')+'</span><span aria-hidden="true">›</span></button>';
     }).join('') || '<p>No files match this selection.</p>';
     $('#overviewSelection').textContent = overviewFilter ? 'Showing '+overviewFilter.value+' · Clear' : 'Clear filters';
     $('#overviewSelection').hidden = !overviewFilter && !query && kind==='all';
     document.querySelectorAll('#severityKeys button,#categoryBars button').forEach(b=>b.setAttribute('aria-pressed',String(!!overviewFilter && overviewFilter.value===(b.dataset.level||b.dataset.category))));
     for(const row of document.querySelectorAll('[data-result-row]')) row.onclick = () => {
         const {file,visible} = ranked[Number(row.dataset.resultRow)];
-        showDashboardView('reviewWorkspace');
-        $('#treeSearch').value='';
-        $('#severityFilter').value=overviewFilter?.key==='severity'?overviewFilter.value:'all';
-        $('#categoryFilter').value=overviewFilter?.key==='category'?overviewFilter.value:'all';
-        if (visible.length) {
-            $('#fileFilter').value=file.name;
-            renderReviewIssueList();
-            selectReviewFinding(visible[0],false);
-        } else selectReviewFile(file.name);
-        $('#reviewEditor').scrollIntoView({block:'start'});
+        if (visible.length) selectIssue(report.findings.indexOf(visible[0]));
+        else selectFile(file.name);
+        $('#resultPanel').scrollIntoView({block:'start'});
     };
 }
 
@@ -86,22 +80,14 @@ function renderResultsHome(scan) {
 }
 
 function paintPractices(file) {
-    for (const practice of file.practices || []) {
-        const row = $('#reviewCode').querySelector('[data-source-line="'+practice.line+'"]');
-        if (!row || row.classList.contains('has-finding')) continue;
-        row.classList.add('practice-line');
-        row.title=practice.message;
-        row.querySelector('.line-marker').textContent='✓';
-        row.setAttribute('aria-label','Line '+practice.line+', '+practice.message);
-        row.onclick=()=>{
-            reviewActiveFinding=null;
-            showReviewEmpty(practice.message);
-            $('#issueEmpty h3').textContent='Identified coding practice';
-            $('#issuePosition').textContent='Line '+practice.line;
-            renderReviewIssueList();
-        };
+    const notes = new Map((file.practices || []).map(item => [item.line,item.message]));
+    for (const row of document.querySelectorAll("#source .line.good")) {
+        const message = notes.get(Number(row.dataset.line));
+        if (message) {
+            row.title = message;
+            row.setAttribute("aria-label", "Line " + row.dataset.line + ". " + message);
+        }
     }
 }
-
 
 window.CodeGuardResults = Object.freeze({ renderResultsHome, paintPractices });
