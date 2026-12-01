@@ -17,7 +17,6 @@ let route, selectionLimit = pageSize, duplicateCount = 0, revision = 0, busy = f
 let report = null, sourceTexts = new Map(), group, page = 0, query = "", filter = "", sort = "priority", minimum = 0;
 let viewer = null, expanded = false, installEvent, lastScanRoute;
 let controller = null;
-let startInSetup = false;
 let explorerQuery = "";
 const uiIcon = name => '<svg class="ui-icon" aria-hidden="true"><use href="#i-'+name+'"/></svg>';
 const sourceIndex = new Map();
@@ -62,9 +61,13 @@ $("#returnReport").onclick = () => {
   setReportVisible(true);
   $("#reportTitle").focus();
 };
-$("#newScan").onclick = () => {
-  if (route === "folder") { setReportVisible(false); $("#project").focus(); }
-  else startInSetup = true;
+$("#newScan").onclick = event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (location.hash !== "#folder") history.pushState(null, "", "#folder");
+  routePage();
+  setReportVisible(false);
+  $("#project").focus();
 };
 function cancelScan(announce=true) {
   if (!controller) return;
@@ -80,6 +83,7 @@ function routePage() {
   const next = location.hash.slice(1);
   const previous = route;
   route = pages.includes(next) ? next : "home";
+  if (route === previous) return;
   const workflow = ["folder","paste"].includes(route);
   document.querySelectorAll("main > .page").forEach(el => el.hidden = el.id !== (workflow ? "workflowPage" : route));
   document.querySelectorAll(".top nav a, .input-switch a").forEach(a => {
@@ -89,16 +93,13 @@ function routePage() {
   $("#folderPane").hidden = route !== "folder";
   $("#pastePane").hidden = route !== "paste";
   $("#workflowTitle").textContent = route === "paste" ? "Review a pasted file" : "Scan files or a folder";
-  setReportVisible(Boolean(workflow && report && lastScanRoute===route && !startInSetup));
-  startInSetup = false;
-  if (route !== previous) {
-    cancelScan(false);
-    revision++;
-    $("#error").textContent = $("#status").textContent = "";
-    $("#consent").checked = false;
-    setExpanded(false);
-    if (previous) { $("#main").focus({preventScroll:true}); window.scrollTo(0,0); }
-  }
+  setReportVisible(Boolean(workflow && report && lastScanRoute===route));
+  cancelScan(false);
+  revision++;
+  $("#error").textContent = $("#status").textContent = "";
+  $("#consent").checked = false;
+  setExpanded(false);
+  if (previous) { $("#main").focus({preventScroll:true}); window.scrollTo(0,0); }
   updateRunButton();
 }
 function updateRunButton() {
