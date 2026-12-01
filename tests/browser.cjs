@@ -27,6 +27,7 @@ async function main() {
     assert.ok(actual<=width+1,label+" overflows at "+width+" by "+(actual-width)+" px");
   }
   try {
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin});
     await page.goto(origin);
     for(const [width,height] of sizes) {
       await page.setViewportSize({width,height});
@@ -48,6 +49,17 @@ async function main() {
     await page.getByText(/Experimental rankings/).waitFor();
     await tab("Findings");await page.locator("#list [data-issue]").first().click();
     await page.locator(".compare .added").waitFor();
+    await page.getByRole("button",{name:"Copy suggested edit"}).click();
+    assert.match(await page.evaluate(()=>navigator.clipboard.readText()),/users=None/);
+    await page.getByRole("button",{name:"Copy source",exact:true}).click();
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),await page.locator("#code").inputValue());
+    await page.locator("#severityKeys button[data-level=medium]").click();
+    assert.match(await page.locator("#overviewSelection").innerText(),/medium/);
+    await page.locator("#overviewSelection").click();
+    await page.locator("#categoryBars button").first().click();
+    await page.locator("#resultFileRows button").first().click();
+    await page.locator("#source .selected").waitFor();
+    await page.locator("#overviewSelection").click();
     await page.locator("#expand").click();await page.locator(".expanded").waitFor();
     await page.keyboard.press("Escape");assert.equal(await page.locator(".expanded").count(),0);
     await page.locator("#pasteLanguage").selectOption("java");
@@ -69,6 +81,8 @@ async function main() {
       zone.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));
     });
     await page.getByRole("button",{name:"Remove drop.py",exact:true}).click();
+    await page.locator("#files").setInputFiles({name:"Extra.java",mimeType:"text/plain",buffer:Buffer.from("class Extra {}")});
+    assert.match(await page.locator("#dropStatus").innerText(),/1 duplicate/);
     await scan();assert.match(await page.locator("#scanSummary").innerText(),/4 selected · 3 analysed · 1 skipped/);
     await tab("Findings");await page.locator("#search").fill("example.py");
     await page.locator('button[data-page="1"]').click();await page.locator("#list [data-issue]").first().click();

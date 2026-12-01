@@ -163,7 +163,9 @@ class Checks(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_BinOp(self, node):
-        if (isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+        string_format = (isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant)
+                         and isinstance(node.left.value, (str, bytes)))
+        if (not string_format and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
                 and isinstance(node.right, ast.Constant) and type(node.right.value) in (int, float)
                 and node.right.value == 0):
             self.items.append(finding("zero", node.right.lineno))

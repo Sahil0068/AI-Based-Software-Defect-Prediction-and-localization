@@ -101,26 +101,36 @@ def load_model(path):
         return None
 
 
+def _function_scores(bundle, features, snippets):
+    try:
+        import numpy as np
+        from scipy.sparse import csr_matrix, hstack
+        numeric = np.asarray([[row[k] for k in bundle["numeric_features"]] for row in features],
+                             dtype=np.float32)
+        matrix = hstack([bundle["vectorizer"].transform(snippets),
+                         csr_matrix(bundle["scaler"].transform(numeric))], format="csr")
+        return [round(float(value) * 100, 1) for value in bundle["model"].predict_proba(matrix)[:, 1]]
+    except (ImportError, ValueError, TypeError, KeyError, AttributeError):
+        return []
+
+
+def bugsinpy_ml_score(features, source=""):
+    """Single-function interface retained for existing experiment scripts."""
+    bundle = load_model(BUGSPY_MODEL_PATH)
+    scores = _function_scores(bundle, [features], [source]) if bundle is not None else []
+    return scores[0] if scores else None
+
+
 def rank_functions(functions, lines):
     """Score each file in a single sparse batch using the training feature order."""
     bundle = load_model(BUGSPY_MODEL_PATH)
     if bundle is None or not functions:
         return
-    try:
-        import numpy as np
-        from scipy.sparse import csr_matrix, hstack
-        snippets = ["\n".join(lines[f["line"] - 1:f["end_line"]]) for f in functions]
-        features = [bugsinpy_features(code, f["complexity"], f["nesting"], f["params"],
-                                      len(f["findings"])) for code, f in zip(snippets, functions)]
-        numeric = np.asarray([[row[k] for k in bundle["numeric_features"]] for row in features],
-                             dtype=np.float32)
-        matrix = hstack([bundle["vectorizer"].transform(snippets),
-                         csr_matrix(bundle["scaler"].transform(numeric))], format="csr")
-        scores = bundle["model"].predict_proba(matrix)[:, 1]
-        for fn, value in zip(functions, scores):
-            fn["bugs_inpy_ml_score"] = round(float(value) * 100, 1)
-    except (ImportError, ValueError, TypeError, KeyError, AttributeError):
-        return
+    snippets = ["\n".join(lines[f["line"] - 1:f["end_line"]]) for f in functions]
+    features = [bugsinpy_features(code, f["complexity"], f["nesting"], f["params"],
+                                  len(f["findings"])) for code, f in zip(snippets, functions)]
+    for fn, value in zip(functions, _function_scores(bundle, features, snippets)):
+        fn["bugs_inpy_ml_score"] = value
 
 
 def ml_values(lines):
@@ -139,8 +149,30 @@ def ml_values(lines):
         return [round(float(v)*100,1) for v in model.predict_proba(frame)[:,1]]
     except Exception:return []
 
+def physical_lines(source):
+    """Follow parser line numbering, including Unicode separators inside literals."""
+    text = source.replace("\r\n", "\n").replace("\r", "\n")
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def python_scopes(tree):
+    named = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+    scopes = {}
+    stack = [(tree, "")]
+    while stack:
+        node, parent = stack.pop()
+        if isinstance(node, named):
+            parent = f"{parent}.{node.name}" if parent else node.name
+            scopes[node] = parent
+        stack.extend((child, parent) for child in ast.iter_child_nodes(node))
+    return scopes
+
+
 def analyze_python(name,source):
-    lines=source.splitlines(); funcs=[]; alerts=[]; tree=None; syntax=None
+    lines=physical_lines(source); funcs=[]; alerts=[]; tree=None; syntax=None
+    parse_lines = lines.copy() if source.startswith('\ufeff') else lines
+    if parse_lines is not lines:
+        parse_lines[0] = parse_lines[0].removeprefix('\ufeff')
     try:tree=ast.parse((source.removeprefix('\ufeff') or '\n'),filename=name)
     except SyntaxError as exc:
         line = min(max(1, exc.lineno or 1), max(1, len(lines)))
@@ -150,13 +182,13 @@ def analyze_python(name,source):
         alerts.append(item)
     if tree:
         ml = ml_values(lines)
-        module_checks = Checks(lines=lines)
+        module_checks = Checks(lines=parse_lines)
         module_checks.visit(tree)
         alerts.extend(module_checks.items)
-        for n in ast.walk(tree):
+        for n, scope in python_scopes(tree).items():
             if not isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
-            flow=Flow(n); flow.visit(n); checks=Checks(n,lines); checks.visit(n)
-            for item in local_review(n, lines):
+            flow=Flow(n); flow.visit(n); checks=Checks(n,parse_lines); checks.visit(n)
+            for item in local_review(n, parse_lines):
                 item.update(display_severity="improvement" if item["severity"]=="low" else item["severity"],
                             origin="Static check", source="static_analysis", confidence=None,
                             limitation=item["tradeoff"], example="")
@@ -165,7 +197,7 @@ def analyze_python(name,source):
             args=n.args; params=len(args.posonlyargs+args.args+args.kwonlyargs)
             risk,factors=score(flow.cyclo,flow.maxdepth,count,params,len(checks.items))
             window=ml[start-1:end]; best=window.index(max(window))+start if window else None
-            funcs.append({'name':n.name,'line':start,'end_line':end,'lines':count,'complexity':flow.cyclo,'nesting':flow.maxdepth,'params':params,'bugs_inpy_ml_score':None,'risk':risk,'level':'HIGH' if risk>=60 else 'MEDIUM' if risk>=30 else 'LOW','factors':factors,'findings':checks.items,'experimental_ml':max(window) if window else None,'ml_line':best})
+            funcs.append({'name':n.name,'scope':scope,'line':start,'end_line':end,'lines':count,'complexity':flow.cyclo,'nesting':flow.maxdepth,'params':params,'bugs_inpy_ml_score':None,'risk':risk,'level':'HIGH' if risk>=60 else 'MEDIUM' if risk>=30 else 'LOW','factors':factors,'findings':checks.items,'experimental_ml':max(window) if window else None,'ml_line':best})
             alerts.extend(checks.items)
         rank_functions(funcs, lines)
     if funcs:
@@ -182,13 +214,21 @@ def analyze_python(name,source):
 
 def analyze_java(name,source):
     source = source.replace('\r\n', '\n').replace('\r', '\n')
-    lines = source.splitlines()
+    lines = physical_lines(source)
     mask, starts, alerts = java_scan(source)
     funcs = []
     # This lightweight scanner recognizes ordinary Java method declarations. It does not compile Java.
-    method_re=re.compile(r'(?m)^[ \t]*(?:(?:public|protected|private|static|final|abstract|synchronized|native|strictfp|default)\s+)*(?:<[^>\n]+>\s+)?(?:[\w$?.,<>\[\]]+\s+)+([A-Za-z_$][\w$]*)\s*\(([^;{}]*)\)\s*(?:throws\s+[\w$., ]+)?\s*\{')
+    # Match the declaration immediately after a member boundary or line start.
+    # Keep modifier and return-type matching disjoint to avoid ambiguous backtracking.
+    method_re = re.compile(
+        r"(?m)(?:^|(?<=[;{}]))[ \t]*(?:(?:public|protected|private|static|final|abstract|"
+        r"synchronized|native|strictfp|default)\s+)*(?:<[^>\n]+>\s+)?"
+        r"(?:[A-Za-z_$][\w.$]*(?:\s*<[^;{}()\n]+>)?(?:\s*\[\s*\])*\s+)?"
+        r"([A-Za-z_$][\w$]*)\s*\(([^;{}()]*)\)\s*(?:throws\s+[\w$., ]+)?\s*\{")
     class_re=re.compile(r'\b(?:class|interface|enum|record)\s+([A-Za-z_$][\w$]*)')
-    class_count=len(class_re.findall(mask))
+    class_names = class_re.findall(mask)
+    class_count = len(class_names)
+    constructors = set(class_names)
     imports=sorted(set(re.findall(r'(?m)^\s*import\s+(?:static\s+)?([\w.*]+)\s*;',mask)))
 
     stack, ends = [], {}
@@ -198,6 +238,12 @@ def analyze_java(name,source):
         elif stack:
             ends[stack.pop()] = brace.start()
     for match in method_re.finditer(mask):
+        name_token = match.group(1)
+        prefix = mask[match.start():match.start(1)].strip()
+        if name_token in {"if", "for", "while", "switch", "catch", "synchronized", "try"}:
+            continue
+        if (not prefix and name_token not in constructors) or re.search(r"\b(?:new|return|throw)$", prefix):
+            continue
         open_brace = match.end() - 1
         end_pos = ends.get(open_brace, len(mask) - 1)
         start = bisect_right(starts, match.start(1))
@@ -281,7 +327,7 @@ def scan_project(payload):
             total_size += len(code.encode("utf-8"))
             if total_size > MAX_SOURCE_BYTES:
                 raise ValueError("Combined source exceeds 2 MB. Select a smaller group of files.")
-            total_lines += len(code.splitlines())
+            total_lines += len(physical_lines(code))
             if total_lines > 100_000:
                 raise ValueError("Selection exceeds 100,000 physical lines. Split it into smaller scans.")
             seen.add(str(path))
@@ -310,6 +356,7 @@ def scan_project(payload):
             line = alert["line"]
             owner = owners.get(id(alert), {})
             findings.append(dict(alert, file=f["name"], function=owner.get("name", ""),
+                                 scope=owner.get("scope", owner.get("name", "")),
                                  original="\n".join(f["source_lines"][line-1:alert.get("end_line", line)]),
                                  risk=owner.get("risk", f["risk"])))
     findings.sort(key=lambda a: (SEVERITIES.index(a["display_severity"]), -a["risk"], a["file"], a["line"]))

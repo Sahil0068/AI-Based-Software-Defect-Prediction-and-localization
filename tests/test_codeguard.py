@@ -87,6 +87,41 @@ class ScanTests(unittest.TestCase):
         d=self.scan(('nested/nø.py','def café():\r\n    return "é" != None\r\n'))
         self.assertEqual('    return "é" is not None',d['findings'][0]['replacement'])
 
+    def test_text_formatting_and_byte_order_mark(self):
+        src = "\ufeffdef collect(items=[]):\n    return items\nlabel = '%d' % 0\n"
+        d = self.scan(("a.py", src))
+        self.assertEqual([a['rule'] for a in d['findings']], ['mutable'])
+        item = d['findings'][0]
+        self.assertEqual(item['original'], src.splitlines()[0])
+        ast.parse(item['replacement'] + "\n    return items\n")
+
+    def test_compact_java_and_multiline_recommendation(self):
+        d = self.scan(("A.java", "class A { A() {} public int size() { return 1; } }"))
+        self.assertCountEqual([f["name"] for f in d["functions"]], ["A", "size"])
+        src = "def total(values):\n    n = 0\n    for i in range(len(values)):\n        n += values[i]\n    return n\n"
+        a = self.scan(("total.py", src))['findings'][0]
+        self.assertEqual((a['line'], a['end_line']), (2,5))
+        self.assertEqual(a['original'], "\n".join(src.splitlines()[1:]))
+        self.assertEqual(a['replacement'], "    return sum(values)")
+
+    def test_previous_client_payload_and_reports(self):
+        d=web.scan_project({"uploaded_count": 2, "skipped_files": [{"name":"note.txt","reason":"Unsupported"}],
+                            "files": [{"name":"a.py","code":"if x == None: pass"}]})
+        self.assertEqual(d["upload_summary"], {"uploaded_files":2,"analyzed_files":1,"skipped_files":1})
+        self.assertEqual(d["summary"]["severity_distribution"], {"high":0,"medium":0,"low":1})
+        self.assertEqual(d["findings"][0]["source"], "static_analysis")
+        self.assertIsNone(d["findings"][0]["confidence"])
+        empty=web.scan_project({"files":[{"name":"notes.txt","code":"no source"}]})
+        self.assertEqual(empty["summary"]["files"],0)
+        self.assertIsNone(empty["history_data"]["risk"])
+
+    def test_unicode_literal_and_method_scope(self):
+        src = 'note = "one\u2028two"\nclass Fare:\n    def amount(self):\n        return 1 / 0\n'
+        result = self.scan(("fare.py", src))
+        item = result["findings"][0]
+        self.assertEqual((4, "Fare.amount", "        return 1 / 0"), (item["line"], item["scope"], item["original"]))
+        self.assertEqual(result["summary"]["physical_lines"], 4)
+
     def test_request_bounds(self):
         for payload in [None, [], {}, {'code':'x'*2_000_001}, {'files':[{'name':'a.py','code':'pass'}]*501}]:
             with self.subTest(type=type(payload).__name__),self.assertRaises(ValueError):

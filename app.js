@@ -259,7 +259,7 @@ function drawList() {
   const rows=items.map((item,i)=>({item,i})).filter(({item})=>[item.file,item.name,item.title,item.category,item.function].filter(Boolean).join(" ").toLowerCase().includes(query)&&(!filter||item.display_severity===filter)&&item.risk>=minimum);
   if(sort==="name")rows.sort((a,b)=>(a.item.file||a.item.name).localeCompare(b.item.file||b.item.name)||(a.item.line||0)-(b.item.line||0));
   const body=rows.slice(page*pageSize,(page+1)*pageSize).map(({item:x,i})=>{
-    if(findings) return '<button class="issue-card" data-issue="'+i+'">'+tag(x.display_severity)+' <strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.file)+' · line '+x.line+' · '+escapeHTML(x.function||"File scope")+' · '+escapeHTML(x.category)+'</small></button>';
+    if(findings) return '<button class="issue-card" data-issue="'+i+'">'+tag(x.display_severity)+' <strong>'+escapeHTML(x.title)+'</strong><small>'+escapeHTML(x.file)+' · line '+x.line+' · '+escapeHTML(x.scope||x.function||"File scope")+' · '+escapeHTML(x.category)+'</small></button>';
     if(funcs) return '<button class="rowbtn" data-func="'+i+'"><strong>'+escapeHTML(x.name)+'()</strong> '+x.risk+'/100<small>'+escapeHTML(x.file)+' · lines '+x.line+'–'+x.end_line+' · complexity '+x.complexity+' · nesting '+x.nesting+'</small></button>';
     const info=group==="Architecture"?x.classes_count+' classes · '+x.functions_count+' functions / methods · Imports: '+(x.imports.join(", ")||"none"):x.alerts.length+' findings · '+fmt(x.loc)+' nonblank lines';
     return '<button class="rowbtn" data-file="'+i+'"><strong>'+escapeHTML(x.name)+'</strong> '+x.risk+'/100<small>'+escapeHTML(x.language+' · '+info)+'</small></button>';
@@ -317,18 +317,22 @@ function showExplanation(a,language) {
   const same=numbers.length>1?'<div class="tools">'+numbers.map(i=>'<button data-issue="'+i+'" aria-pressed="'+(report.findings[i]===a)+'">'+escapeHTML(report.findings[i].title)+'</button>').join("")+'</div>':"";
   const original='<div><small>Original · line '+a.line+'</small><pre class="removed">'+snippet(a.original,language,a.line)+'</pre></div>';
   const improved=a.replacement?'<div><small>Suggested edit</small><pre class="added">'+snippet(a.replacement,language,a.line)+'</pre><button data-copy="fix">Copy suggested edit</button></div>':'';
-  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+'</p><p>'+escapeHTML(a.message)+'</p><div class="compare">'+original+improved+'</div>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
+  return '<section class="issue-detail">'+same+tag(a.display_severity)+' <span class="muted">'+escapeHTML(a.category)+' · '+escapeHTML(a.origin)+'</span><h3>'+escapeHTML(a.title)+'</h3><p>'+escapeHTML(a.file)+' · '+escapeHTML(a.scope||a.function||"File scope")+' · '+(a.end_line&&a.end_line!==a.line?'lines '+a.line+'–'+a.end_line:'line '+a.line)+'</p><p>'+escapeHTML(a.message)+'</p><div class="compare">'+original+improved+'</div>'+(a.condition?'<p><strong>When it matters</strong> · '+escapeHTML(a.condition)+'</p>':'')+'<p><strong>Suggested change</strong> · '+escapeHTML(a.next_step)+'</p>'+(a.benefit?'<p><strong>Expected benefit</strong> · '+escapeHTML(a.benefit)+'</p>':'')+'<p><strong>Behaviour to check</strong> · '+escapeHTML(a.limitation)+'</p></section>';
 }
 function drawViewer() {
   if (!report.files.length) { $("#resultPanel").innerHTML="<h2>Source details</h2><p>No files were analysed. See the skipped files in the summary.</p>"; return; }
   if (!viewer) viewer={file:report.files[0],line:1,issue:null,fn:null,offset:0};
   const {file,issue,fn,offset}=viewer;
   const indices=sourceIndex.get(file.name)||new Map(), practices=new Map((file.practices||[]).map(p=>[p.line,p.title]));
+  const current = issue===null ? null : report.findings[issue];
   const first=offset*sourceSize+1;
   const lines=file.source_lines.slice(first-1,first-1+sourceSize).map((s,i)=>{
-    const line=first+i, hits=indices.get(line)||[], a=hits.length?report.findings[hits[0]]:null;
+    const line=first+i, hits=indices.get(line)||[];
+    const inRange = current && line>=current.line && line<=(current.end_line||current.line);
+    const a=hits.length?report.findings[hits[0]]:inRange?current:null;
+    const target=hits.length?hits[0]:issue;
     const note=a?a.title:practices.get(line);
-    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+hits[0]+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+highlight(s,file.language)+'</span></div>';
+    return '<div data-line="'+line+'" class="line '+(a?a.display_severity:note?'good':'')+(issue!==null&&viewer.line===line?' selected':'')+'" '+(note?'title="'+escapeHTML(note)+'"':'')+'>'+(a?'<button class="ln" data-issue="'+target+'" aria-label="Review line '+line+'">'+line+'</button>':'<span class="ln">'+line+'</span>')+'<span>'+highlight(s,file.language)+'</span></div>';
   }).join("");
   const factors=fn?'<div class="issue-detail"><h3>'+escapeHTML(fn.name)+'() · lines '+fn.line+'–'+fn.end_line+'</h3>'+Object.entries(fn.factors).map(([k,n])=>progressRow(k,n,30)).join("")+'<p>Heuristic review index '+fn.risk+'/100.</p>'+(file.language==="Python"?'<p>Experimental rankings · BugsInPy '+(fn.bugs_inpy_ml_score==null?'unavailable':fn.bugs_inpy_ml_score+'/100')+' · QuixBugs '+(fn.experimental_ml==null?'unavailable':fn.experimental_ml+'/100 near line '+fn.ml_line)+'. These scores rank candidates and are uncalibrated.</p>':'')+'</div>':"";
   const fileIssues=[...indices.values()].flat().sort((a,b)=>report.findings[a].line-report.findings[b].line||a-b);
@@ -336,9 +340,15 @@ function drawViewer() {
   const previous=pos>0?fileIssues[pos-1]:null, next=pos<fileIssues.length-1?fileIssues[pos+1]:null;
   const title='<div class="row-head"><div><h2 class="path">'+escapeHTML(file.name)+'</h2><small>'+file.language+' · '+fmt(file.loc)+' nonblank lines · '+file.alerts.length+' static findings · review index '+file.risk+'/100</small></div></div>';
   const tools='<div class="tools"><button data-copy="source">Copy source</button><button id="expand">'+(expanded?'Close expanded view':'Expand viewer')+'</button><button '+(previous==null?'disabled':'data-issue="'+previous+'"')+'>Previous issue</button><button '+(next==null?'disabled':'data-issue="'+next+'"')+'>Next issue</button><small>'+(pos>=0?(pos+1)+' / '+fileIssues.length:'')+'</small></div>';
+  const top = [...fileIssues].sort((a,b)=>a-b)[0];
+  const topIssue = top===undefined ? null : report.findings[top];
+  const purpose = file.functions.length ? "Declarations include "+file.functions.slice(0,3).map(f=>f.name+"()").join(", ")+". " : "";
+  const fileSummary='<details><summary>File review summary</summary><p>'+escapeHTML(purpose)+
+    fmt(file.classes_count)+' classes and '+fmt(file.functions_count)+' functions or methods. '+
+    (topIssue?'Start with <button data-issue="'+top+'">'+escapeHTML(topIssue.title)+' · line '+topIssue.line+'</button>.':'No selected static rule matched this file.')+'</p></details>';
   const details=issue!==null?showExplanation(report.findings[issue],file.language):'';
   const good=file.practices?.length?'<p><span class="tag good">Observed practice</span> '+escapeHTML(file.practices[0].title)+' · line '+file.practices[0].line+'</p>':'';
-  $("#resultPanel").innerHTML='<div class="explorer"><aside class="tree" aria-label="Source files">'+fileTree()+'</aside><div class="viewer">'+title+tools+'<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+'</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+details+factors+good+'</div></div>';
+  $("#resultPanel").innerHTML='<div class="explorer"><aside class="tree" aria-label="Source files">'+fileTree()+'</aside><div class="viewer">'+title+fileSummary+tools+'<div class="source" id="source" role="region" aria-label="Numbered source code" tabindex="0">'+(lines||'<p>Empty file · 0 source lines</p>')+'</div>'+pager(file.source_lines.length,sourceSize,offset,"sourcepage")+'<div role="status" id="copyStatus"></div>'+details+factors+good+'</div></div>';
   CodeGuardResults.paintPractices(file);
 }
 function setExpanded(value) {
@@ -368,7 +378,7 @@ document.addEventListener("click", event=>{
   else if(b.id==="expand"){setExpanded(!expanded);b.focus();}
 });
 function reportCSV(d) {
-  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100"];
+  const header=["Type","Project","File","Function","Line","End line","Review index","Severity / band","Category","Finding / metric","Original code","Suggested edit","Next step","Behaviour to check","Value","Complexity","Nesting","BugsInPy ML rank /100","QuixBugs ML rank /100","Kind","When it matters","Expected benefit","Priority"];
   const rows=[header];
   function row(type, fields) {
     const r=Array(header.length).fill("");r[0]=type;r[1]=d.project;
@@ -379,7 +389,7 @@ function reportCSV(d) {
   for(const [k,n] of Object.entries(d.summary.severity))row("Summary",{9:k,14:n});
   for(const f of d.files){row("File",{2:f.name,6:f.risk,7:f.level,8:f.language,9:"Static findings",14:f.alerts.length});for(const p of f.practices||[])row("Observed practice",{2:f.name,4:p.line,9:p.title});}
   for(const f of d.functions)row("Function",{2:f.file,3:f.name,4:f.line,5:f.end_line,6:f.risk,7:f.level,14:f.findings.length,15:f.complexity,16:f.nesting,17:f.bugs_inpy_ml_score,18:f.experimental_ml});
-  for(const a of d.findings)row("Finding",{2:a.file,3:a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation});
+  for(const a of d.findings)row("Finding",{2:a.file,3:a.scope||a.function,4:a.line,5:a.end_line||a.line,6:a.risk,7:a.severity,8:a.category,9:a.title+" — "+a.message,10:a.original,11:a.replacement,12:a.next_step,13:a.limitation,19:a.kind,20:a.condition,21:a.benefit,22:({high:"Verify first",medium:"Review next",improvement:"Optional improvement"})[a.display_severity]});
   for(const item of d.skipped)row("Skipped",{2:item.name,9:item.reason});
   function quote(value) {
     const str=String(value);
